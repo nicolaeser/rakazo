@@ -255,10 +255,10 @@ model for that decision, set both `TEAM_CHAT_JUDGE_PROVIDER` and `TEAM_CHAT_JUDG
 One bot registration serves the whole deployment, not one Rakazo account, space, or bot. Each
 person links their own Teams personal chat to one of their bots with a code,
 and replies use that linked conversation, including after a server restart. Channels and group
-chats are team conversations, as in a Slack workspace: a server admin or a Space owner connects a
-Microsoft 365 organization from Messaging settings by signing in with Microsoft, and that
-organization's channels and group chats answer as their bot. Teams rooms are never linked person
-by person.
+chats are team conversations, as in a Slack workspace: an owner of a Space connects a Microsoft
+365 organization from Messaging settings by signing in with Microsoft, and that organization's
+channels and group chats answer as their bot. The registration's own organization also takes a
+server admin. Teams rooms are never linked person by person.
 
 Set these on the API and worker:
 
@@ -320,6 +320,12 @@ over. The earlier holder's connection then ends, and the organization's channels
 start again under the admin's bot. The connection lasts while its holder stays a member of that
 space and the bot stays active.
 
+Being the Space's owner, and a server admin for the registration's own organization, is checked
+when someone connects, not afterwards. A holder who later stops being either keeps the
+connection and its menu until they disconnect or a server admin takes it over. While a holder
+has left the space or archived the bot, the organization's rooms get no answer and nobody else
+can connect it, except a server admin.
+
 The menu on the organization's row holds the rest, for its holder:
 
 - **Change bot** moves the connection to another of the holder's bots in the same space. Its
@@ -361,6 +367,10 @@ managed identity, which Rakazo does not support
 Microsoft Entra organization; personal Microsoft accounts cannot connect. It needs an Azure Bot
 created as multi-tenant before that date, with an app registration whose supported account types
 are **Multiple Entra ID tenants**.
+
+The sign-in shows that someone belongs to an organization, not that they administer it. The first
+member of another organization who connects it from a Space they own holds it, and only a server
+admin can take it over.
 
 Each other organization also has to install the app. Microsoft documents that a custom app's
 `webApplicationInfo.id` must be registered in the organization that uploads it
