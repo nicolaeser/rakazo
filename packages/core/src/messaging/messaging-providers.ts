@@ -58,6 +58,30 @@ export function messagingProviderLabel(provider: string, transport?: string): st
   return messagingProviderName(provider);
 }
 
+/** The chat apps whose messages start a routine under their own trigger name, in menu order. */
+export const ROUTINE_MESSAGE_APPS = ["slack", "teams"] as const;
+export type RoutineMessageApp = (typeof ROUTINE_MESSAGE_APPS)[number];
+
+export function isRoutineMessageApp(provider: string): provider is RoutineMessageApp {
+  return (ROUTINE_MESSAGE_APPS as readonly string[]).includes(provider);
+}
+
+/**
+ * The chat apps a routine's trigger menu offers on a deployment with `providers`: each one it has,
+ * or with none the first, unavailable, so the menu still shows that a message can start a routine.
+ */
+export function routineMessageApps(
+  providers: readonly string[],
+): Array<
+  | { provider: RoutineMessageApp; available: true }
+  | { provider: (typeof ROUTINE_MESSAGE_APPS)[0]; available: false }
+> {
+  const available = ROUTINE_MESSAGE_APPS.filter((provider) => providers.includes(provider));
+  return available.length > 0
+    ? available.map((provider) => ({ provider, available: true }))
+    : [{ provider: ROUTINE_MESSAGE_APPS[0], available: false }];
+}
+
 /**
  * compat-shim(after v0.16.0): the one chat app the first workspace connections knew. A client or
  * server from before a status listed its `providers` means this app by `available`.

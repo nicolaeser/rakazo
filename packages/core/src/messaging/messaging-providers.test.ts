@@ -8,6 +8,7 @@ import {
   messagingProviderLabel,
   messagingProviderName,
   messagingProviderNamed,
+  routineMessageApps,
 } from "./messaging-providers.js";
 
 describe("messaging provider labels", () => {
@@ -127,4 +128,13 @@ describe("messaging chat apps", () => {
     expect(apps).toMatchObject({ installProviders: [], linkProviders: ["telegram"] });
     expect(apps.otherIdentities).toEqual([{ provider: "slack" }]);
   });
+});
+
+it("offers each chat app a routine can start from, or the first unavailable when there is none", () => {
+  expect(routineMessageApps(["telegram", "teams", "slack"])).toEqual([
+    { provider: "slack", available: true },
+    { provider: "teams", available: true },
+  ]);
+  expect(routineMessageApps(["teams"])).toEqual([{ provider: "teams", available: true }]);
+  expect(routineMessageApps(["telegram"])).toEqual([{ provider: "slack", available: false }]);
 });

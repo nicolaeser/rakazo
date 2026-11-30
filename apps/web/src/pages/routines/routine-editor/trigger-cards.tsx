@@ -34,6 +34,7 @@ import { BotEmailAddressField } from "../../../components/BotEmailAddressField";
 import { InfoTooltip } from "../../../components/InfoTooltip";
 import { authClient } from "../../../lib/auth/auth";
 import { useCopyText } from "../../../lib/copy-text";
+import { messageTriggerLabel } from "../../../lib/routines/message-trigger";
 import type { RoutineWatchDraft } from "../../../lib/routines/routine-draft";
 import {
   McpEventFields,
@@ -278,17 +279,11 @@ export function MessageTriggerCard({
   onRemove: () => void;
 }) {
   const { t } = useLingui();
-  const label =
-    provider === "slack"
-      ? t`Slack message`
-      : provider === "teams"
-        ? t`Teams message`
-        : t`Message event`;
   return (
     <div className="rounded-xl border border-border p-3">
       <div className="flex items-center gap-2.5 px-0.5">
         <MessageSquare size={16} strokeWidth={1.6} className="text-muted-foreground" aria-hidden />
-        <span className="flex-1 text-body-lg text-foreground">{label}</span>
+        <span className="flex-1 text-body-lg text-foreground">{messageTriggerLabel(provider)}</span>
         <Button
           variant="ghost"
           size="icon-xs"
