@@ -1374,6 +1374,12 @@ export interface MessagingCapabilities {
   receipt: MessagingReceipt | null;
   /** Sends image and file attachments. Absent means replies go out as text only. */
   files?: boolean;
+  /**
+   * Group conversations exist only as team rooms: one reaches a connected workspace's bot or the
+   * deployment's team-chat bot, and is never linked person by person. A room message that reaches
+   * neither is dropped.
+   */
+  teamRoomsOnly?: boolean;
 }
 
 /**
