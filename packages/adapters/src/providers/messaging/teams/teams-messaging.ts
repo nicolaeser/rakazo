@@ -1,4 +1,4 @@
-import type { TeamsAdapter } from "@chat-adapter/teams";
+import type { TeamsAdapter, TeamsFormatConverter } from "@chat-adapter/teams";
 import type {
   MessagingInboundMessage,
   MessagingOutbound,
@@ -83,17 +83,19 @@ function teamsAppType(setting: string | undefined): "SingleTenant" | "MultiTenan
 }
 
 /**
- * Teams counts a message as UTF-16 with its markup: 100 KB by its documentation, 28 KB by the
- * figure it gave before. The adapter can more than double a table or a run of bare links, so
- * 6,000 units stay under 28 KB as posted.
+ * Teams counts a message as UTF-16 with its markup. Its documentation gives about 100 KB and asks
+ * for 80 KB at most; it gave 28 KB before, the bound kept here. The adapter writes a part out
+ * again, and that grows without a fixed ratio (see `teamsText`), so a part is split as it was
+ * written, to 12 KB, and measured again as it is posted.
  */
 const TEAMS_TEXT_LIMIT = 6_000;
+const TEAMS_POSTED_LIMIT = 14_000;
 
 /** Teams shows a bot's picture inline up to 1 MB and 1024 pixels a side. */
 const TEAMS_IMAGE_MAX_BYTES = 1_000_000;
 const TEAMS_IMAGE_MAX_SIDE = 1024;
 
-/** The adapter's renderer loads with its SDK, so a part is measured as the text it is written as. */
+/** The adapter's renderer loads with its SDK, so a part is split by the text it is written as. */
 const teamsOutbound: MessagingOutbound = {
   markdown: true,
   split: (body) => splitMarkdown(body, { limit: TEAMS_TEXT_LIMIT, sent: (markdown) => [markdown] }),
@@ -129,35 +131,44 @@ function keepMentionsReadable(adapter: TeamsAdapter): void {
   formatConverter.maxIncomingParseLength = INBOUND_MARKDOWN_MAX_CHARS;
 }
 
-/**
- * Renders a reply before the adapter does, for two things it gets wrong. It writes a Markdown
- * image out as nothing, so one goes as a link to its address. And Markdown nested too deep
- * overflows its renderer, so that reply goes out as the text it was written as.
- */
+/** Posts a reply as `teamsText` writes it, in place of the adapter's own rendering of it. */
 function renderReplies(adapter: TeamsAdapter): void {
   const postMessage = adapter.postMessage.bind(adapter);
+  const { formatConverter } = adapter as unknown as { formatConverter: TeamsFormatConverter };
   Object.assign(adapter, {
     postMessage: async (threadId, message) => {
       if (typeof message !== "object" || !("markdown" in message))
         return postMessage(threadId, message);
       const { markdown, ...rest } = message;
-      try {
-        const ast = walkAst(parseMarkdown(markdown), (node) =>
-          node.type === "image"
-            ? { type: "link", url: node.url, children: [text(node.alt || node.url)] }
-            : node,
-        );
-        return await postMessage(threadId, { ...rest, ast });
-      } catch (error) {
-        // Thrown while rendering, before anything is posted.
-        if (!(error instanceof RangeError)) throw error;
-        getLogger().warn("sending a Teams reply as literal text: rendering its Markdown failed", {
-          error,
-        });
-        return postMessage(threadId, { ...rest, raw: markdown });
-      }
+      return postMessage(threadId, { ...rest, raw: teamsText(formatConverter, markdown) });
     },
   } satisfies Pick<Adapter, "postMessage">);
+}
+
+/**
+ * A reply as the adapter renders it, but for what it gets wrong. It writes a Markdown image out as
+ * nothing, so one goes as a link to its address. Markdown nested too deep overflows it. And its
+ * rendering can be many times the reply's length: it writes a bare address out as a link twice
+ * over, pads every table cell, and indents each line of a nested list item by its depth. A reply it
+ * cannot render, or renders past what Teams takes, goes out as the text it was written as.
+ */
+function teamsText(converter: TeamsFormatConverter, markdown: string): string {
+  let reason = "rendering its Markdown failed";
+  try {
+    const rendered = converter.fromAst(
+      walkAst(parseMarkdown(markdown), (node) =>
+        node.type === "image"
+          ? { type: "link", url: node.url, children: [text(node.alt || node.url)] }
+          : node,
+      ),
+    );
+    if (rendered.length <= TEAMS_POSTED_LIMIT) return rendered;
+    reason = "its rendering is larger than Teams accepts";
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+  }
+  getLogger().warn(`sending a Teams reply as literal text: ${reason}`);
+  return markdown;
 }
 
 /** Connector answers Microsoft documents as final: retrying sends the same request again. */
