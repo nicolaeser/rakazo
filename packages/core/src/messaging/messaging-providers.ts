@@ -151,42 +151,76 @@ export function availableChatApps(
   ];
 }
 
+/** What a chat app calls the group a workspace connection adds, where it is not a workspace. */
+const WORKSPACE_KINDS: Record<string, "organization"> = { teams: "organization" };
+
+/** What `provider` calls the group a workspace connection adds, for the words that offer one. */
+export function chatAppWorkspaceKind(provider: string): "workspace" | "organization" {
+  return WORKSPACE_KINDS[provider] ?? "workspace";
+}
+
+/** How messaging settings list one chat app that connects workspaces, under its saved ones. */
+export type WorkspaceChatApp = {
+  provider: string;
+  /**
+   * Its direct messages link with a code, on rows listed with its workspaces. Otherwise its
+   * linked accounts are listed there as they are, and a workspace row links direct messages.
+   */
+  personalLink: boolean;
+  /**
+   * How a workspace is connected: `row` from a row of the app's own while it has no saved workspace
+   * or code link here, `add` from a row after those, null when this deployment cannot connect one.
+   */
+  connect: "row" | "add" | null;
+  /** This person can link their direct messages through a teammate's workspace. */
+  memberLink: boolean;
+};
+
 /**
- * The chat-app list in messaging settings: apps that connect a workspace, with their saved
- * workspaces, then one row per app linked with a code, then linked accounts on apps no longer
- * offered. An app whose direct messages are personal is in both of the first two.
+ * The chat-app list in messaging settings: apps that connect a workspace, each with its saved
+ * workspaces and, when its direct messages are personal, its code link; then one row per app
+ * linked with a code; then linked accounts on apps no longer offered.
  */
 export function messagingChatApps<Identity extends { provider: string }>(input: {
   providers: readonly string[];
-  connectable: readonly ConnectableChatApp[];
+  connectable: readonly (ConnectableChatApp & { personalLinkAvailable?: boolean })[];
   installations: readonly { provider: string }[];
   identities: readonly Identity[];
 }) {
   const options = messagingConnectOptions(input.providers, input.connectable);
-  const installable = options
-    .filter(({ method }) => method === "install")
-    .map(({ provider }) => provider);
+  const offered = (method: "link" | "install") =>
+    options.filter((option) => option.method === method).map(({ provider }) => provider);
+  const installable = offered("install");
+  const linkable = offered("link");
+  const saved = new Set(input.installations.map(({ provider }) => provider));
+  const apps = new Map(input.connectable.map((app) => [app.provider, app]));
   // An app with saved workspaces is listed with them, even when it also links with a code.
-  const installProviders = [
-    ...new Set([...installable, ...input.installations.map(({ provider }) => provider)]),
-  ];
-  const personal = new Set(
-    input.connectable
-      .filter(({ directMessages }) => directMessages === "personal")
-      .map(({ provider }) => provider),
+  const workspaceApps = [...new Set([...installable, ...saved])].map(
+    (provider): WorkspaceChatApp => {
+      const app = apps.get(provider);
+      const personalLink = app?.directMessages === "personal" && linkable.includes(provider);
+      return {
+        provider,
+        personalLink,
+        connect: installable.includes(provider)
+          ? personalLink || saved.has(provider)
+            ? "add"
+            : "row"
+          : null,
+        memberLink:
+          app?.directMessages === "workspace" &&
+          Boolean(app.personalLinkAvailable) &&
+          input.providers.includes(provider),
+      };
+    },
   );
-  const linkProviders = options
-    .filter(
-      ({ method, provider }) =>
-        method === "link" && (personal.has(provider) || !installProviders.includes(provider)),
-    )
-    .map(({ provider }) => provider);
+  const listed = new Set(workspaceApps.map(({ provider }) => provider));
+  const linkProviders = linkable.filter((provider) => !listed.has(provider));
   return {
-    installable,
-    installProviders,
+    workspaceApps,
     linkProviders,
     otherIdentities: input.identities.filter(
-      ({ provider }) => !installProviders.includes(provider) && !linkProviders.includes(provider),
+      ({ provider }) => !listed.has(provider) && !linkProviders.includes(provider),
     ),
   };
 }

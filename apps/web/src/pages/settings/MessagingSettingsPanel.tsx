@@ -6,11 +6,14 @@ import type {
   MessagingInstallationsStatus,
   MessagingStatus,
 } from "@rakazo/contracts";
+import type { WorkspaceChatApp } from "@rakazo/core";
 import {
   abortableDelay,
+  chatAppWorkspaceKind,
   connectableChatApps,
   createMessagingLinkGuard,
   isRetryableError,
+  LEGACY_INSTALL_PROVIDER,
   messagingChatApps,
   messagingRequests,
 } from "@rakazo/core";
@@ -32,7 +35,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 
 import { SettingsGroup, SettingsRow } from "../../components/settings/SettingsRows";
 import { providerLabel } from "../../lib/integrations/messaging";
@@ -279,28 +282,26 @@ export function MessagingSettingsPanel() {
   }
 
   const identities = status?.identities ?? [];
-  const slackInstallations = installationStatus.installations.filter(
-    (installation) => installation.provider === "slack",
-  );
+  const installations = installationStatus.installations;
   const connectable = connectableChatApps(installationStatus);
-  const { installable, installProviders, linkProviders, otherIdentities } = messagingChatApps({
+  // Until the installations status loads, an app whose direct messages arrive only through a
+  // workspace is withheld, since a code would not reach it. Before any status, that is the app an
+  // older server connects.
+  const workspaceOnly = installationsQuery.data
+    ? connectable.filter((app) => app.directMessages === "workspace").map((app) => app.provider)
+    : [LEGACY_INSTALL_PROVIDER];
+  const { workspaceApps, linkProviders, otherIdentities } = messagingChatApps({
     providers: (status?.providers ?? []).filter(
-      (provider) => provider !== "slack" || installationsQuery.isSuccess,
+      (provider) => installationsQuery.isSuccess || !workspaceOnly.includes(provider),
     ),
     connectable: installationsQuery.isSuccess ? connectable : [],
-    installations: slackInstallations,
+    installations,
     identities,
   });
-  const slackInstall = installable.includes("slack");
-  const showSlack = installProviders.includes("slack");
   // A bot answers one chat app at a time.
   const linkedBots = new Set(identities.map((identity) => identity.botId));
   const identitiesOf = (provider: string) =>
     identities.filter((identity) => identity.provider === provider);
-  // A teammate's workspace: DMs link to a bot of the member's own choosing.
-  const memberLink =
-    connectable.some((app) => app.provider === "slack" && app.personalLinkAvailable) &&
-    Boolean(status?.providers.includes("slack"));
   const { invites, connectionRequests } = messagingRequests({ status, channels, connections });
   const joinedChannels = channels.filter((channel) => channel.status === "approved");
   const otherConnections = connections.filter(
@@ -310,7 +311,8 @@ export function MessagingSettingsPanel() {
   const hasRequests = invites.length > 0 || connectionRequests.length > 0;
   const hasConversations =
     joinedChannels.length > 0 || otherConnections.length > 0 || externalConversations.length > 0;
-  const hasChatApps = showSlack || linkProviders.length > 0 || otherIdentities.length > 0;
+  const hasChatApps =
+    workspaceApps.length > 0 || linkProviders.length > 0 || otherIdentities.length > 0;
 
   async function startLink(row: string, provider: string, botId: string) {
     const request = linkGuard.begin();
@@ -328,12 +330,13 @@ export function MessagingSettingsPanel() {
     }
   }
 
-  function installSlack() {
-    const popup = window.open("about:blank", "rakazo-slack-install");
+  /** Opens `provider`'s sign-in that connects a workspace. */
+  function install(provider: string) {
+    const popup = window.open("about:blank", "rakazo-messaging-install");
     if (popup) popup.opener = null;
     void act(async () => {
       try {
-        const { url } = await rpc.messaging.installations.start({});
+        const { url } = await rpc.messaging.installations.start({ provider });
         if (popup) popup.location.href = url;
         else window.location.assign(url);
       } catch (error) {
@@ -350,6 +353,12 @@ export function MessagingSettingsPanel() {
   const optionsLabel = (provider: string) => {
     const app = providerLabel(provider);
     return t`Options for ${app}`;
+  };
+  const addWorkspaceLabel = (provider: string) => {
+    const app = providerLabel(provider);
+    return chatAppWorkspaceKind(provider) === "organization"
+      ? t`Add ${app} organization`
+      : t`Add workspace`;
   };
 
   /**
@@ -496,13 +505,113 @@ export function MessagingSettingsPanel() {
     </SettingsRow>
   );
 
-  const memberLinkRow = (
-    <SettingsRow
-      label={<AppLabel provider="slack" />}
-      control={linkAction("member", "slack", <Trans>Link DMs</Trans>)}
-    >
-      {linkCodeFor("member")}
-    </SettingsRow>
+  /**
+   * A code-linked app: its linked accounts, or a row that links one. Beside the app's workspace
+   * connection the code is named for what it links, direct messages.
+   */
+  const linkRows = (provider: string, besideWorkspaces = false) => {
+    const linked = identitiesOf(provider);
+    if (linked.length) return linked.map((identity) => identityRow(identity, true));
+    return (
+      <SettingsRow
+        key={provider}
+        label={<AppLabel provider={provider} />}
+        control={
+          besideWorkspaces
+            ? linkAction(`app:${provider}`, provider, <Trans>Link DMs</Trans>)
+            : linkAction(
+                `app:${provider}`,
+                provider,
+                <Trans>Connect</Trans>,
+                connectLabel(provider),
+              )
+        }
+      >
+        {linkCodeFor(`app:${provider}`)}
+      </SettingsRow>
+    );
+  };
+
+  /** An app that connects workspaces: its saved ones, how it links direct messages, then adding one. */
+  const workspaceAppRows = ({ provider, personalLink, connect, memberLink }: WorkspaceChatApp) => (
+    <Fragment key={provider}>
+      {/* Saved workspaces stay listed even when a refresh fails. */}
+      {installations
+        .filter((installation) => installation.provider === provider)
+        .map((installation) => (
+          <SettingsRow
+            key={installation.id}
+            label={
+              <AppLabel
+                provider={provider}
+                detail={[
+                  installation.workspaceName,
+                  installation.botName ?? botName(installation.botId),
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+              />
+            }
+            control={rowMenu(
+              provider,
+              // Personal direct messages link from the app's own row instead.
+              !personalLink && status?.providers.includes(provider) ? (
+                <DropdownMenuItem
+                  disabled={issuingLink}
+                  onClick={() =>
+                    void startLink(`install:${installation.id}`, provider, installation.botId)
+                  }
+                >
+                  <Trans>Link DMs</Trans>
+                </DropdownMenuItem>
+              ) : null,
+              {
+                label: <Trans>Disconnect</Trans>,
+                run: () => rpc.messaging.installations.remove({ id: installation.id }),
+              },
+            )}
+          >
+            {linkCodeFor(`install:${installation.id}`)}
+          </SettingsRow>
+        ))}
+      {personalLink
+        ? linkRows(provider, true)
+        : identitiesOf(provider).map((identity) => identityRow(identity))}
+      {connect === "row" ? (
+        <SettingsRow
+          label={<AppLabel provider={provider} />}
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={connectLabel(provider)}
+              onClick={() => install(provider)}
+            >
+              <Trans>Connect</Trans>
+            </Button>
+          }
+        />
+      ) : null}
+      {/* A teammate's workspace: DMs link to a bot of the member's own choosing. */}
+      {memberLink ? (
+        <SettingsRow
+          label={<AppLabel provider={provider} />}
+          control={linkAction(`member:${provider}`, provider, <Trans>Link DMs</Trans>)}
+        >
+          {linkCodeFor(`member:${provider}`)}
+        </SettingsRow>
+      ) : null}
+      {connect === "add" ? (
+        <button
+          type="button"
+          onClick={() => install(provider)}
+          className="flex w-full items-center gap-2 px-4 py-3 text-start text-body text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <PlusIcon className="size-4" aria-hidden />
+          {addWorkspaceLabel(provider)}
+        </button>
+      ) : null}
+    </Fragment>
   );
 
   return (
@@ -545,91 +654,8 @@ export function MessagingSettingsPanel() {
 
       {hasChatApps ? (
         <SettingsGroup data-testid="messaging-chat-apps">
-          {/* Saved workspaces stay listed even when a refresh fails. */}
-          {slackInstallations.map((installation) => (
-            <SettingsRow
-              key={installation.id}
-              label={
-                <AppLabel
-                  provider="slack"
-                  detail={[
-                    installation.workspaceName,
-                    installation.botName ?? botName(installation.botId),
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}
-                />
-              }
-              control={rowMenu(
-                installation.provider,
-                status?.providers.includes(installation.provider) ? (
-                  <DropdownMenuItem
-                    disabled={issuingLink}
-                    onClick={() =>
-                      void startLink(
-                        `install:${installation.id}`,
-                        installation.provider,
-                        installation.botId,
-                      )
-                    }
-                  >
-                    <Trans>Link DMs</Trans>
-                  </DropdownMenuItem>
-                ) : null,
-                {
-                  label: <Trans>Disconnect</Trans>,
-                  run: () => rpc.messaging.installations.remove({ id: installation.id }),
-                },
-              )}
-            >
-              {linkCodeFor(`install:${installation.id}`)}
-            </SettingsRow>
-          ))}
-          {showSlack ? identitiesOf("slack").map((identity) => identityRow(identity)) : null}
-          {slackInstall && slackInstallations.length === 0 ? (
-            <SettingsRow
-              label={<AppLabel provider="slack" />}
-              control={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={connectLabel("slack")}
-                  onClick={installSlack}
-                >
-                  <Trans>Connect</Trans>
-                </Button>
-              }
-            />
-          ) : null}
-          {memberLink ? memberLinkRow : null}
-          {slackInstall && slackInstallations.length ? (
-            <button
-              type="button"
-              onClick={installSlack}
-              className="flex w-full items-center gap-2 px-4 py-3 text-start text-body text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              <PlusIcon className="size-4" aria-hidden />
-              <Trans>Add workspace</Trans>
-            </button>
-          ) : null}
-          {linkProviders.map((provider) => {
-            const linked = identitiesOf(provider);
-            if (linked.length) return linked.map((identity) => identityRow(identity, true));
-            return (
-              <SettingsRow
-                key={provider}
-                label={<AppLabel provider={provider} />}
-                control={linkAction(
-                  `app:${provider}`,
-                  provider,
-                  <Trans>Connect</Trans>,
-                  connectLabel(provider),
-                )}
-              >
-                {linkCodeFor(`app:${provider}`)}
-              </SettingsRow>
-            );
-          })}
+          {workspaceApps.map(workspaceAppRows)}
+          {linkProviders.map((provider) => linkRows(provider))}
           {otherIdentities.map((identity) => identityRow(identity))}
         </SettingsGroup>
       ) : null}

@@ -100,22 +100,53 @@ describe("messaging chat apps", () => {
       installations: [{ provider: "slack" }],
       identities: [{ provider: "telegram" }, { provider: "slack" }, { provider: "signal" }],
     });
-    expect(apps.installProviders).toEqual(["slack"]);
+    expect(apps.workspaceApps).toEqual([
+      { provider: "slack", personalLink: false, connect: null, memberLink: false },
+    ]);
     expect(apps.linkProviders).toEqual(["telegram"]);
     expect(apps.otherIdentities).toEqual([{ provider: "signal" }]);
   });
 
-  it("lists an app whose direct messages are personal with its workspaces and with the linked apps", () => {
+  it("connects a workspace from the app's own row until one is saved", () => {
+    const apps = (installations: { provider: string }[]) =>
+      messagingChatApps({
+        providers: ["slack"],
+        connectable: [slack],
+        installations,
+        identities: [],
+      }).workspaceApps[0]?.connect;
+    expect(apps([])).toBe("row");
+    expect(apps([{ provider: "slack" }])).toBe("add");
+  });
+
+  it("lists an app whose direct messages are personal with its code link, and adds workspaces after it", () => {
     const apps = messagingChatApps({
-      providers: ["slack", "teams"],
-      connectable: [slack, teams],
-      installations: [{ provider: "teams" }],
+      providers: ["teams", "telegram"],
+      connectable: [teams],
+      installations: [],
       identities: [{ provider: "teams" }],
     });
-    expect(apps.installable).toEqual(["slack", "teams"]);
-    expect(apps.installProviders).toEqual(["slack", "teams"]);
-    expect(apps.linkProviders).toEqual(["teams"]);
+    expect(apps.workspaceApps).toEqual([
+      { provider: "teams", personalLink: true, connect: "add", memberLink: false },
+    ]);
+    expect(apps.linkProviders).toEqual(["telegram"]);
     expect(apps.otherIdentities).toEqual([]);
+  });
+
+  it("offers a teammate's workspace link only where direct messages arrive through one", () => {
+    const apps = messagingChatApps({
+      providers: ["slack", "teams"],
+      connectable: [
+        { ...slack, personalLinkAvailable: true },
+        { ...teams, personalLinkAvailable: true },
+      ],
+      installations: [],
+      identities: [],
+    });
+    expect(apps.workspaceApps.map(({ provider, memberLink }) => [provider, memberLink])).toEqual([
+      ["slack", true],
+      ["teams", false],
+    ]);
   });
 
   it("keeps accounts on apps no longer offered", () => {
@@ -125,7 +156,7 @@ describe("messaging chat apps", () => {
       installations: [],
       identities: [{ provider: "slack" }],
     });
-    expect(apps).toMatchObject({ installProviders: [], linkProviders: ["telegram"] });
+    expect(apps).toMatchObject({ workspaceApps: [], linkProviders: ["telegram"] });
     expect(apps.otherIdentities).toEqual([{ provider: "slack" }]);
   });
 });
