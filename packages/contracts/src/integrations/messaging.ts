@@ -17,10 +17,31 @@ export const MessagingInstallationSummarySchema = z.object({
   botName: z.string().optional(),
 });
 export type MessagingInstallationSummary = z.infer<typeof MessagingInstallationSummarySchema>;
+/** A chat app whose workspaces people connect on this deployment. */
+export const MessagingConnectableProviderSchema = z.object({
+  provider: z.string(),
+  /**
+   * `workspace`: direct messages reach a bot only through a connected workspace. `personal`: each
+   * person links their own direct messages with a code, whether or not a workspace is connected.
+   */
+  directMessages: z.enum(["workspace", "personal"]),
+  /**
+   * This person can link their own direct messages: for `workspace`, when a teammate's workspace
+   * in this space accepts the link; always for `personal`.
+   */
+  personalLinkAvailable: z.boolean(),
+});
+export type MessagingConnectableProvider = z.infer<typeof MessagingConnectableProviderSchema>;
 export const MessagingInstallationsStatusSchema = z.object({
+  /**
+   * compat-shim(after v0.16.0): whether the first app that connected workspaces can be, for
+   * clients that know only that one. Newer clients read `providers`.
+   */
   available: z.boolean(),
-  /** A teammate's workspace in this space accepts the user's personal DM link. */
+  /** compat-shim(after v0.16.0): that app's `personalLinkAvailable`, for the same clients. */
   personalLinkAvailable: z.boolean().optional(),
+  /** Every chat app that connects workspaces here. Absent on older servers. */
+  providers: z.array(MessagingConnectableProviderSchema).optional(),
   installations: z.array(MessagingInstallationSummarySchema),
 });
 export type MessagingInstallationsStatus = z.infer<typeof MessagingInstallationsStatusSchema>;

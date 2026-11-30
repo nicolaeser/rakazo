@@ -109,6 +109,16 @@ describe.skipIf(!databaseUrl)("raw routes", () => {
     expect(response.status).toBe(400);
   });
 
+  it("sends a chat app's sign-in return on to the web app, for an app that connects workspaces", async () => {
+    const { webOrigin } = loadEnv(process.env);
+    const query = "?code=fake-code&state=fake-state";
+    const known = await handles.app.request(`/api/v1/messaging/install/slack/callback${query}`);
+    const unknown = await handles.app.request(`/api/v1/messaging/install/teams/callback${query}`);
+    expect(known.status).toBe(302);
+    expect(known.headers.get("location")).toBe(`${webOrigin}/messaging/slack/callback${query}`);
+    expect(unknown.status).toBe(404);
+  });
+
   it("reviews only routes the app registers", () => {
     const registered = rawRoutes(handles.app);
     expect(

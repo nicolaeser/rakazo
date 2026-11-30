@@ -58,40 +58,87 @@ export function messagingProviderLabel(provider: string, transport?: string): st
   return messagingProviderName(provider);
 }
 
-/** One connection option per app; workspace authorization replaces Slack's code setup. */
+/**
+ * compat-shim(after v0.16.0): the one chat app the first workspace connections knew. A client or
+ * server from before a status listed its `providers` means this app by `available`.
+ */
+export const LEGACY_INSTALL_PROVIDER = "slack";
+
+/** A chat app whose workspaces people connect, and how its direct messages reach a bot. */
+export type ConnectableChatApp = {
+  provider: string;
+  /**
+   * `workspace`: only through a connected workspace. `personal`: each person links their own with
+   * a code, whether or not a workspace is connected.
+   */
+  directMessages: "workspace" | "personal";
+};
+
+/**
+ * The chat apps that connect workspaces, from an installations status, each with whether this
+ * person can link their own direct messages on it. An older server sends no `providers` and means
+ * the first such app by `available`.
+ */
+export function connectableChatApps(status: {
+  available: boolean;
+  personalLinkAvailable?: boolean | undefined;
+  providers?: ReadonlyArray<ConnectableChatApp & { personalLinkAvailable: boolean }> | undefined;
+}): Array<ConnectableChatApp & { personalLinkAvailable: boolean }> {
+  if (status.providers) return [...status.providers];
+  // compat-shim(after v0.16.0): read the fields an older server sends.
+  return status.available
+    ? [
+        {
+          provider: LEGACY_INSTALL_PROVIDER,
+          directMessages: "workspace",
+          personalLinkAvailable: Boolean(status.personalLinkAvailable),
+        },
+      ]
+    : [];
+}
+
+/**
+ * The ways to connect each app: with a code, by connecting a workspace, or both. Connecting a
+ * workspace replaces the code where direct messages only arrive through one.
+ */
 export function messagingConnectOptions(
   providers: readonly string[],
-  slackInstallAvailable: boolean,
+  connectable: readonly ConnectableChatApp[],
 ) {
-  const available = new Set(providers);
-  if (slackInstallAvailable) available.add("slack");
-  return [...available].map((provider) => ({
-    provider,
-    method:
-      provider === "slack" && slackInstallAvailable ? ("install" as const) : ("link" as const),
-  }));
+  const workspaces = new Map(connectable.map((app) => [app.provider, app.directMessages]));
+  return [...new Set([...providers, ...workspaces.keys()])].flatMap((provider) => {
+    const directMessages = workspaces.get(provider);
+    const link = { provider, method: "link" as const };
+    const install = { provider, method: "install" as const };
+    if (!directMessages) return [link];
+    return directMessages === "personal" && providers.includes(provider)
+      ? [link, install]
+      : [install];
+  });
 }
 
 /** The chat apps a person can connect on this deployment, by provider id. */
 export function availableChatApps(
   providers: readonly string[],
-  installAvailable: boolean,
+  connectable: readonly ConnectableChatApp[],
 ): string[] {
-  return messagingConnectOptions(providers, installAvailable).map(({ provider }) => provider);
+  return [
+    ...new Set(messagingConnectOptions(providers, connectable).map(({ provider }) => provider)),
+  ];
 }
 
 /**
- * The chat-app list in messaging settings: apps set up by a workspace install, with their
- * saved workspaces, then one row per app linked with a code, then linked accounts on apps
- * no longer offered.
+ * The chat-app list in messaging settings: apps that connect a workspace, with their saved
+ * workspaces, then one row per app linked with a code, then linked accounts on apps no longer
+ * offered. An app whose direct messages are personal is in both of the first two.
  */
 export function messagingChatApps<Identity extends { provider: string }>(input: {
   providers: readonly string[];
-  installAvailable: boolean;
+  connectable: readonly ConnectableChatApp[];
   installations: readonly { provider: string }[];
   identities: readonly Identity[];
 }) {
-  const options = messagingConnectOptions(input.providers, input.installAvailable);
+  const options = messagingConnectOptions(input.providers, input.connectable);
   const installable = options
     .filter(({ method }) => method === "install")
     .map(({ provider }) => provider);
@@ -99,8 +146,16 @@ export function messagingChatApps<Identity extends { provider: string }>(input: 
   const installProviders = [
     ...new Set([...installable, ...input.installations.map(({ provider }) => provider)]),
   ];
+  const personal = new Set(
+    input.connectable
+      .filter(({ directMessages }) => directMessages === "personal")
+      .map(({ provider }) => provider),
+  );
   const linkProviders = options
-    .filter(({ method, provider }) => method === "link" && !installProviders.includes(provider))
+    .filter(
+      ({ method, provider }) =>
+        method === "link" && (personal.has(provider) || !installProviders.includes(provider)),
+    )
     .map(({ provider }) => provider);
   return {
     installable,

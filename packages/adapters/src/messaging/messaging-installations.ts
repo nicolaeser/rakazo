@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type {
   MessagingInstallation,
   MessagingInstallationStore,
-  MessagingInstallProvider,
+  MessagingWorkspaceAuthorizer,
   SecretStore,
 } from "@rakazo/adapter-kit";
 import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
@@ -19,12 +19,15 @@ import {
 } from "../secrets/secret-cleanup.js";
 import { installationSenderAddress } from "./installed-messaging-surface.js";
 
-/** OAuth state is short-lived, single-use and tied to a user, space and bot. */
+/**
+ * One chat app's connected workspaces. OAuth state is short-lived, single-use and tied to a user,
+ * space and bot.
+ */
 export class MessagingInstallations implements MessagingInstallationStore {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly secrets: SecretStore,
-    readonly provider: MessagingInstallProvider,
+    readonly provider: MessagingWorkspaceAuthorizer,
     private readonly cleanupJobs: SecretCleanupDeps["jobs"],
   ) {}
 
@@ -89,7 +92,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
         where: { id: session.id, expiresAt: { gt: new Date() } },
       });
       if (claimed.count !== 1) throw new MessagingInstallRefusedError("Authorization expired");
-      // Membership and bot ownership can change while Slack is authorizing.
+      // Membership and bot ownership can change while the platform is authorizing.
       const bot = await this.prisma.bot.findFirst({
         where: {
           id: session.botId,
@@ -235,7 +238,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
   async remove(actor: Actor, id: string): Promise<void> {
     await runAsSystem("disconnect a user's messaging workspace", async () => {
       const installation = await this.prisma.messagingInstallation.findFirst({
-        where: { id, userId: actor.userId },
+        where: { id, provider: this.provider.provider, userId: actor.userId },
       });
       if (installation) await this.removeOwned(installation);
     });
@@ -244,7 +247,12 @@ export class MessagingInstallations implements MessagingInstallationStore {
   async removeForBot(bot: { id: string; spaceId: string; userId: string }): Promise<void> {
     await runAsSystem("disconnect deleted bot messaging installations", async () => {
       const installations = await this.prisma.messagingInstallation.findMany({
-        where: { botId: bot.id, spaceId: bot.spaceId, userId: bot.userId },
+        where: {
+          provider: this.provider.provider,
+          botId: bot.id,
+          spaceId: bot.spaceId,
+          userId: bot.userId,
+        },
       });
       for (const installation of installations) await this.removeOwned(installation);
     });
@@ -295,6 +303,28 @@ export class MessagingInstallations implements MessagingInstallationStore {
     );
   }
 
+  /**
+   * The active connection of a workspace, without its credential: who answers its rooms. Read for
+   * every room message of a platform the deployment's own registration serves.
+   */
+  activeWorkspace(
+    workspaceId: string,
+  ): Promise<{ id: string; workspaceId: string; spaceId: string; botId: string } | null> {
+    return runAsSystem("find the connection that answers a workspace's rooms", async () => {
+      const row = await this.activeRow({
+        provider_workspaceId: { provider: this.provider.provider, workspaceId },
+      });
+      return (
+        row && {
+          id: row.id,
+          workspaceId: row.workspaceId,
+          spaceId: row.spaceId,
+          botId: row.botId,
+        }
+      );
+    });
+  }
+
   get(provider: string, workspaceId: string) {
     return this.load({ provider_workspaceId: { provider, workspaceId } });
   }
@@ -327,7 +357,8 @@ export class MessagingInstallations implements MessagingInstallationStore {
     where: { id: string } | { provider_workspaceId: { provider: string; workspaceId: string } },
   ) {
     const row = await this.prisma.messagingInstallation.findUnique({ where });
-    if (!row) return null;
+    // Another chat app's workspace is not this one's to answer for.
+    if (!row || row.provider !== this.provider.provider) return null;
     const [bot, member] = await Promise.all([
       this.prisma.bot.findFirst({
         where: { id: row.botId, spaceId: row.spaceId, userId: row.userId, archivedAt: null },

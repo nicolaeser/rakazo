@@ -240,9 +240,7 @@ async function main() {
     email,
     lifecycleEmail,
     messaging,
-    isMessagingInstallationActive: messagingInstallations
-      ? (id: string) => messagingInstallations.isActive(id)
-      : undefined,
+    messagingWorkspaces: messagingInstallations,
     cloudAgent,
     // Device sockets live in an API process; the worker forwards to whichever one holds it.
     userDevices: withHostComputerScreen(

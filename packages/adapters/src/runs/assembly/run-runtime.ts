@@ -42,6 +42,7 @@ import { McpOAuthBroker } from "../../mcp/mcp-oauth.js";
 import { reconcileMediaVideos } from "../../media/media-video-poll.js";
 import { createMessagingContextLoader } from "../../messaging/messaging-context.js";
 import { MessagingDelivery } from "../../messaging/messaging-delivery.js";
+import type { MessagingWorkspaces } from "../../messaging/messaging-workspaces.js";
 import { TeamChat } from "../../messaging/team-chat/team-chat.js";
 import { ModelTeamChatEngagementJudge } from "../../messaging/team-chat/team-chat-judge.js";
 import { modelCreditUsageLookup } from "../../model-credits/routing.js";
@@ -275,8 +276,8 @@ export function createRunRuntime(
     artifacts: ArtifactStore;
     pageRevisionRuntime: AgentRuntime;
     messaging?: MessagingSurface;
-    /** Whether a connected workspace still has its bot installed. */
-    isMessagingInstallationActive?: (installationId: string) => Promise<boolean>;
+    /** The workspaces people connected: whether one still stands, and which chat apps connect one. */
+    messagingWorkspaces?: Pick<MessagingWorkspaces, "isActive" | "connectable"> | undefined;
     /** Answers the lifecycle-mail job where account mail is configured. */
     meetingCalendarSync?: (job: BackgroundJobPayloads["meeting.calendar-sync"]) => Promise<void>;
     meetingWork?: (job: BackgroundJobPayloads["meeting.work"]) => Promise<unknown>;
@@ -285,7 +286,7 @@ export function createRunRuntime(
 ) {
   const {
     messaging,
-    isMessagingInstallationActive,
+    messagingWorkspaces,
     lifecycleEmail,
     meetingWork,
     meetingCalendarSync,
@@ -308,7 +309,9 @@ export function createRunRuntime(
         prisma: deps.prisma,
         events: deps.events,
         jobs: deps.jobs,
-        isInstallationActive: isMessagingInstallationActive,
+        isInstallationActive: messagingWorkspaces
+          ? (installationId) => messagingWorkspaces.isActive(installationId)
+          : undefined,
         judge: new ModelTeamChatEngagementJudge({
           prisma: deps.prisma,
           runtime,
@@ -358,7 +361,7 @@ export function createRunRuntime(
           chatApps: () =>
             availableChatApps(
               messaging.platforms().map((platform) => platform.provider),
-              Boolean(isMessagingInstallationActive),
+              messagingWorkspaces?.connectable() ?? [],
             ).map(messagingProviderName),
         }
       : undefined,

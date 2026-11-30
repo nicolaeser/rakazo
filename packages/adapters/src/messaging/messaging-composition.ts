@@ -1,48 +1,104 @@
 import type { MessagingSurface, SecretStore } from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
 import { SlackInstallProvider } from "../providers/messaging/slack/slack-install-provider.js";
+import { TeamsWorkspaceAuthorizer } from "../providers/messaging/teams/teams-workspace-authorizer.js";
 import type { SecretCleanupDeps } from "../secrets/secret-cleanup.js";
 import { InstalledMessagingSurface } from "./installed-messaging-surface.js";
 import { MessagingInstallations } from "./messaging-installations.js";
+import type { MessagingEnvironmentValues } from "./messaging-platforms.js";
+import type { MessagingWorkspaceProvider } from "./messaging-workspaces.js";
+import { MessagingWorkspaces } from "./messaging-workspaces.js";
 
-export function installedMessaging(
-  prisma: PrismaClient,
-  secrets: SecretStore,
-  config: {
-    slackClientId?: string;
-    slackClientSecret?: string;
-    slackSigningSecret?: string;
-    apiUrl?: string;
-  },
-  fallback: MessagingSurface | undefined,
-  cleanupJobs: SecretCleanupDeps["jobs"],
-): { messaging: MessagingSurface | undefined; installations: MessagingInstallations | undefined } {
-  if (
-    (config.slackClientId || config.slackClientSecret) &&
-    (!config.slackClientId ||
-      !config.slackClientSecret ||
-      !config.slackSigningSecret ||
-      !config.apiUrl)
-  )
-    throw new Error(
-      "Slack workspace installs require client ID, client secret, signing secret and API_URL",
-    );
+/** The settings that let people connect their own workspaces, beside each platform's own. */
+export type WorkspaceMessagingConfig = Pick<
+  MessagingEnvironmentValues,
+  | "apiUrl"
+  | "slackSigningSecret"
+  | "teamsAppId"
+  | "teamsAppPassword"
+  | "teamsAppTenantId"
+  | "teamsAppType"
+  | "teamsWorkspaceInstall"
+> & { slackClientId?: string | undefined; slackClientSecret?: string | undefined };
+
+/**
+ * Whether workspaces install this chat app with credentials of their own. The deployment's own
+ * mount of it then steps aside: an installed workspace's surface serves it instead.
+ */
+export function servedByWorkspaceInstalls(
+  provider: string,
+  config: Pick<WorkspaceMessagingConfig, "slackClientId">,
+): boolean {
+  return provider === "slack" && Boolean(config.slackClientId);
+}
+
+function callbackUrl(provider: string, apiUrl: string): string {
+  return new URL(`/api/v1/messaging/install/${provider}/callback`, apiUrl).toString();
+}
+
+function slackInstalls(config: WorkspaceMessagingConfig): SlackInstallProvider | undefined {
+  if (!config.slackClientId && !config.slackClientSecret) return undefined;
   if (
     !config.slackClientId ||
     !config.slackClientSecret ||
     !config.slackSigningSecret ||
     !config.apiUrl
   )
-    return { messaging: fallback, installations: undefined };
-  const provider = new SlackInstallProvider({
+    throw new Error(
+      "Slack workspace installs require client ID, client secret, signing secret and API_URL",
+    );
+  return new SlackInstallProvider({
     clientId: config.slackClientId,
     clientSecret: config.slackClientSecret,
     signingSecret: config.slackSigningSecret,
-    redirectUri: new URL("/api/v1/messaging/install/slack/callback", config.apiUrl).toString(),
+    redirectUri: callbackUrl("slack", config.apiUrl),
   });
-  const installations = new MessagingInstallations(prisma, secrets, provider, cleanupJobs);
+}
+
+function teamsConnections(config: WorkspaceMessagingConfig): TeamsWorkspaceAuthorizer | undefined {
+  if (config.teamsWorkspaceInstall?.toLowerCase() !== "true") return undefined;
+  if (!config.teamsAppId || !config.teamsAppPassword || !config.teamsAppTenantId || !config.apiUrl)
+    throw new Error(
+      "Teams workspace connections require app ID, app password, tenant ID and API_URL",
+    );
+  return new TeamsWorkspaceAuthorizer({
+    appId: config.teamsAppId,
+    appPassword: config.teamsAppPassword,
+    tenantId: config.teamsAppTenantId,
+    appType: config.teamsAppType,
+    redirectUri: callbackUrl("teams", config.apiUrl),
+  });
+}
+
+/**
+ * The messaging surface with every chat app whose workspaces people connect, and those
+ * connections. `fallback` is the deployment's own surface.
+ */
+export function installedMessaging(
+  prisma: PrismaClient,
+  secrets: SecretStore,
+  config: WorkspaceMessagingConfig,
+  fallback: MessagingSurface | undefined,
+  cleanupJobs: SecretCleanupDeps["jobs"],
+): { messaging: MessagingSurface | undefined; installations: MessagingWorkspaces | undefined } {
+  const slack = slackInstalls(config);
+  const teams = teamsConnections(config);
+  const providers: MessagingWorkspaceProvider[] = [];
+  let messaging = fallback;
+  if (slack) {
+    const installations = new MessagingInstallations(prisma, secrets, slack, cleanupJobs);
+    messaging = new InstalledMessagingSurface(installations, slack, fallback);
+    providers.push({ installations, sharedCredential: false });
+  }
+  // One registration serves every organization, on the deployment's own surface: without that
+  // surface a connection would answer nothing, so none is offered.
+  if (teams && fallback?.platforms().some((platform) => platform.provider === teams.provider))
+    providers.push({
+      installations: new MessagingInstallations(prisma, secrets, teams, cleanupJobs),
+      sharedCredential: true,
+    });
   return {
-    messaging: new InstalledMessagingSurface(installations, provider, fallback),
-    installations,
+    messaging,
+    installations: providers.length ? new MessagingWorkspaces(prisma, providers) : undefined,
   };
 }

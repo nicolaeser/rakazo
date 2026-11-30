@@ -2,7 +2,9 @@ import { BOT_MCP_CONSENT_PATH, COMPUTER_SIGN_IN_CALLBACK_PATH } from "@rakazo/co
 import { isBotChatRouteId } from "@rakazo/core";
 
 export const MCP_OAUTH_CALLBACK_PATH = "/mcp/oauth/callback";
-export const SLACK_INSTALL_CALLBACK_PATH = "/messaging/slack/callback";
+/** Where a chat app returns after the sign-in that connects a workspace; one page for them all. */
+export const MESSAGING_INSTALL_CALLBACK_PATH = "/messaging/:provider/callback";
+const MESSAGING_INSTALL_CALLBACK = /^\/messaging\/[a-z0-9-]{1,64}\/callback\?/;
 
 // The shared Pages list or a single Page review.
 const PAGE_REVIEW_PATH = /^\/review(?:\/[A-Za-z0-9_-]{1,200})?\/?$/;
@@ -42,7 +44,7 @@ export function signInNext(next: string | null): string | null {
     isPlansDestination(next) ||
     isMcpConsentDestination(next) ||
     next.startsWith(`${MCP_OAUTH_CALLBACK_PATH}?`) ||
-    next.startsWith(`${SLACK_INSTALL_CALLBACK_PATH}?`) ||
+    MESSAGING_INSTALL_CALLBACK.test(next) ||
     next.startsWith(`${COMPUTER_SIGN_IN_CALLBACK_PATH}?`) ||
     INVITE_PATH.test(next) ||
     (next.startsWith(BOT_CHAT_PREFIX) && isBotChatRouteId(next.slice(BOT_CHAT_PREFIX.length))) ||

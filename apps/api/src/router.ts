@@ -27,7 +27,7 @@ import type {
   MeetingService,
   MemoryProviderResolver,
   MessagingDelivery,
-  MessagingInstallations,
+  MessagingWorkspaces,
   PiOAuthLogins,
   PlanLimitsReader,
   PluginRepoFetcher,
@@ -144,7 +144,7 @@ export interface RouterDeps {
   pluginMarketplaceRead?: PluginTextReader;
   artifacts: ArtifactStore;
   dataDir: string;
-  messagingInstallations?: MessagingInstallations;
+  messagingInstallations?: MessagingWorkspaces;
   /** Sends replies to the chat apps people message from; absent without one. */
   messagingDelivery?: MessagingDelivery;
   messaging?: {

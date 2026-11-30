@@ -9,6 +9,11 @@ it("returns to integration setup, plugin admin, MCP sign-in and invite links onl
   expect(signInNext("/mcp/oauth/callback?code=c&state=s")).toBe(
     "/mcp/oauth/callback?code=c&state=s",
   );
+  for (const app of ["slack", "teams"])
+    expect(signInNext(`/messaging/${app}/callback?code=c&state=s`)).toBe(
+      `/messaging/${app}/callback?code=c&state=s`,
+    );
+  expect(signInNext("/messaging/../admin/callback?code=c")).toBeNull();
   expect(signInNext("/invite/abc_DEF-123")).toBe("/invite/abc_DEF-123");
   expect(signInNext("/join/0b8f3c1e-7a2d-4e6b-9c1f-2d3e4f5a6b7c")).toBe(
     "/join/0b8f3c1e-7a2d-4e6b-9c1f-2d3e4f5a6b7c",

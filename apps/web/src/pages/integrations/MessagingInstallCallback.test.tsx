@@ -16,7 +16,7 @@ vi.mock("@rakazo/ui-web", () => ({
   Button: (props: ComponentProps<"button">) => <button type="button" {...props} />,
 }));
 
-import { SlackInstallCallbackPage } from "./SlackInstallCallback";
+import { MessagingInstallCallbackPage } from "./MessagingInstallCallback";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -31,7 +31,7 @@ async function render(url: string) {
     createRoot(container).render(
       <MemoryRouter initialEntries={[url]}>
         <Routes>
-          <Route path="/messaging/slack/callback" element={<SlackInstallCallbackPage />} />
+          <Route path="/messaging/:provider/callback" element={<MessagingInstallCallbackPage />} />
           <Route path="/app" element={<div>App</div>} />
         </Routes>
       </MemoryRouter>,
@@ -54,8 +54,11 @@ it("shows a failure when the install cannot be finished", async () => {
   expect(container.textContent).toContain("Could not connect");
 });
 
-it("does not call the API when Slack returns without a code", async () => {
-  const container = await render("/messaging/slack/callback?error=access_denied&state=fake-state");
+it("does not call the API when the chat app returns without a code", async () => {
+  // A cancelled sign-in comes back with an error and its description in place of the code.
+  const container = await render(
+    "/messaging/teams/callback?error=access_denied&error_description=cancelled&state=fake-state",
+  );
   expect(complete).not.toHaveBeenCalled();
   expect(container.textContent).toContain("Could not connect");
 });

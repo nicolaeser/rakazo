@@ -31,7 +31,11 @@ import {
 } from "../meetings/meeting-provider.js";
 import { MeetingService } from "../meetings/meeting-service.js";
 import { ChatSdkMessagingSurface } from "../messaging/chat-sdk-surface.js";
-import { installedMessaging } from "../messaging/messaging-composition.js";
+import type { WorkspaceMessagingConfig } from "../messaging/messaging-composition.js";
+import {
+  installedMessaging,
+  servedByWorkspaceInstalls,
+} from "../messaging/messaging-composition.js";
 import type { MessagingEnvironmentValues } from "../messaging/messaging-platforms.js";
 import {
   isMessagingSurfaceEnabled,
@@ -193,7 +197,7 @@ export function configuredMessaging(input: {
   prisma: PrismaClient;
   secrets: SecretStore;
   jobs: JobPublisher;
-  env: MessagingEnvironmentValues & { slackClientId?: string; slackClientSecret?: string };
+  env: MessagingEnvironmentValues & WorkspaceMessagingConfig;
   deploymentModelConfigured: boolean;
   openSignup: boolean;
   pollInboundMessages: boolean;
@@ -201,7 +205,7 @@ export function configuredMessaging(input: {
   const { env } = input;
   const platforms = messagingPlatformsFromEnv(env, {
     pollInboundMessages: input.pollInboundMessages,
-  }).filter((platform) => platform.provider !== "slack" || !env.slackClientId);
+  }).filter((platform) => !servedByWorkspaceInstalls(platform.provider, env));
   const legacy = isMessagingSurfaceEnabled(platforms, {
     deploymentModelConfigured: input.deploymentModelConfigured,
     openSignup: input.openSignup,

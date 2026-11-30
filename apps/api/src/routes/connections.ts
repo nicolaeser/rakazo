@@ -235,7 +235,10 @@ export function connectionsRoutes(ctx: RouterContext) {
           }),
         );
         const chatApps = deps.messaging?.enabled
-          ? availableChatApps(deps.messaging.providers, Boolean(deps.messagingInstallations))
+          ? availableChatApps(
+              deps.messaging.providers,
+              deps.messagingInstallations?.connectable() ?? [],
+            )
           : [];
         return catalogs
           .flat()
