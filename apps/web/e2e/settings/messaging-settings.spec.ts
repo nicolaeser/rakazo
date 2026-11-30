@@ -331,3 +331,74 @@ test("Slack setup has one Connect action that opens workspace authorization", as
   expect(installs).toBe(1);
   expect(codeRequests).toBe(1);
 });
+
+test("Microsoft Teams links DMs with a code and adds organizations through its own sign-in", async ({
+  page,
+}, testInfo) => {
+  const fixture = (json: unknown) => ({
+    contentType: "application/json",
+    body: JSON.stringify({ json }),
+  });
+  await page.route("**/rpc/messaging/status", (route) =>
+    route.fulfill(
+      fixture({ enabled: true, providers: ["slack", "teams"], identities: [], openSignup: false }),
+    ),
+  );
+  await page.route("**/rpc/messaging/installations/list", (route) =>
+    route.fulfill(
+      fixture({
+        available: true,
+        personalLinkAvailable: false,
+        providers: [
+          { provider: "slack", directMessages: "workspace", personalLinkAvailable: false },
+          { provider: "teams", directMessages: "personal", personalLinkAvailable: true },
+        ],
+        installations: [
+          {
+            id: "install-teams",
+            provider: "teams",
+            workspaceName: "Contoso",
+            botId: "bot-1",
+            botName: "Chief",
+          },
+        ],
+      }),
+    ),
+  );
+  await page.route("**/rpc/messaging/channels/list", (route) => route.fulfill(fixture([])));
+  await page.route("**/rpc/messaging/connections/list", (route) => route.fulfill(fixture([])));
+  await page
+    .context()
+    .route("**/teams-test-authorize", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<h1>Organization sign-in</h1>" }),
+    );
+  const started: unknown[] = [];
+  await page.route("**/rpc/messaging/installations/start", (route) => {
+    started.push(route.request().postDataJSON()?.json?.provider);
+    return route.fulfill(fixture({ url: new URL("/teams-test-authorize", page.url()).href }));
+  });
+  const stamp = Date.now();
+  const name = `Teams setup ${stamp}`;
+  await signup(page, `teams-setup-${stamp}@rakazo.test`, "password12", name);
+  await completeOnboarding(page);
+  await page.getByRole("button", { name: new RegExp(name) }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("settings-nav-messaging").click();
+  const settings = page.getByTestId("messaging-settings");
+  // The connected organization, Teams' own DM link, and adding another, each on its own row.
+  await expect(settings.getByText("Contoso, Chief")).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Link DMs", exact: true })).toBeEnabled();
+  await expect(settings.getByRole("button", { name: "Connect Slack", exact: true })).toBeEnabled();
+  const addOrganization = settings.getByRole("button", {
+    name: "Add Microsoft Teams organization",
+    exact: true,
+  });
+  await expect(addOrganization).toBeVisible();
+  await captureScreenshot(page, testInfo, "messaging-teams-organization");
+  const popupPromise = page.waitForEvent("popup");
+  await addOrganization.click();
+  const popup = await popupPromise;
+  await expect(popup.getByRole("heading", { name: "Organization sign-in" })).toBeVisible();
+  expect(started).toEqual(["teams"]);
+  await popup.close();
+});

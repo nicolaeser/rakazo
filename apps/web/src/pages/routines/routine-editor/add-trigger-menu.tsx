@@ -1,6 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { CronFreq, CronPreset } from "@rakazo/core";
-import { CRON_FREQS, cronFromPreset, defaultCronPreset } from "@rakazo/core";
+import { CRON_FREQS, cronFromPreset, defaultCronPreset, routineMessageApps } from "@rakazo/core";
 import {
   Button,
   DropdownMenu,
@@ -13,6 +13,10 @@ import {
 } from "@rakazo/ui-web";
 import { Clock, Eye, GitBranch, Globe, Mail, MessageSquare, Plus } from "lucide-react";
 import { cronFreqLabel } from "../../../lib/routines/cron";
+import {
+  messageTriggerLabel,
+  messageTriggerUnavailable,
+} from "../../../lib/routines/message-trigger";
 import type { RoutineDraftState } from "../../../lib/routines/routine-draft";
 import { emptyWatchDraft } from "../../../lib/routines/routine-draft";
 
@@ -36,8 +40,7 @@ export function AddTriggerMenu({
   onEnsureWebhook: () => Promise<void>;
 }) {
   const { t } = useLingui();
-  const slackAvailable = messageProviders.includes("slack");
-  const slackDisabledReasonId = `${fieldId}-slack-disabled-reason`;
+  const messageApps = routineMessageApps(messageProviders);
 
   function addSchedule(freq: CronFreq) {
     const base = defaultCronPreset();
@@ -86,21 +89,28 @@ export function AddTriggerMenu({
           </DropdownMenuSubContent>
         </DropdownMenuSub>
 
-        <span className="block" title={slackAvailable ? undefined : t`Slack not enabled`}>
-          <DropdownMenuItem
-            disabled={draft.messageProvider === "slack" || !slackAvailable}
-            aria-describedby={slackAvailable ? undefined : slackDisabledReasonId}
-            onClick={() => addMessageProvider("slack")}
-          >
-            <MessageSquare />
-            <Trans>Slack message</Trans>
-          </DropdownMenuItem>
-          {!slackAvailable ? (
-            <span id={slackDisabledReasonId} className="sr-only">
-              <Trans>Slack not enabled</Trans>
+        {messageApps.map(({ provider, available }) => {
+          const reason = available ? undefined : messageTriggerUnavailable(provider);
+          const reasonId = `${fieldId}-${provider}-disabled-reason`;
+          return (
+            <span key={provider} className="block" title={reason}>
+              {/* A routine starts from one chat app's messages: remove its trigger to pick another. */}
+              <DropdownMenuItem
+                disabled={Boolean(draft.messageProvider) || !available}
+                aria-describedby={reason ? reasonId : undefined}
+                onClick={() => addMessageProvider(provider)}
+              >
+                <MessageSquare />
+                {messageTriggerLabel(provider)}
+              </DropdownMenuItem>
+              {reason ? (
+                <span id={reasonId} className="sr-only">
+                  {reason}
+                </span>
+              ) : null}
             </span>
-          ) : null}
-        </span>
+          );
+        })}
 
         <DropdownMenuItem
           disabled={Boolean(draft.watch) || draft.schedules.length > 0}

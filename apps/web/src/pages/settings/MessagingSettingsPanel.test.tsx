@@ -322,7 +322,7 @@ it("connects Slack to the default bot through workspace authorization", async ()
     const buttons = [...container.querySelectorAll("button")];
     expect(buttons.map((button) => button.textContent)).toEqual(["Connect"]);
     await act(async () => rowButton("Slack", "Connect").click());
-    expect(messaging.installations.start).toHaveBeenCalledWith({});
+    expect(messaging.installations.start).toHaveBeenCalledWith({ provider: "slack" });
     expect(messaging.link.start).not.toHaveBeenCalled();
     expect(popup.opener).toBeNull();
     expect(popup.location.href).toBe("https://slack.example.test/authorize");
@@ -345,6 +345,102 @@ it("lists Slack and code-linked apps as rows with the same Connect action", asyn
   expect(
     appRow("Microsoft Teams").querySelector('[data-testid="messaging-link-code"]'),
   ).not.toBeNull();
+});
+
+const slackApp = { provider: "slack", directMessages: "workspace", personalLinkAvailable: false };
+const teamsApp = { provider: "teams", directMessages: "personal", personalLinkAvailable: true };
+
+/** The one button labeled `label`, wherever it is. */
+function buttonLabeled(label: string) {
+  const button = [...container.querySelectorAll("button")].find(
+    (candidate) => candidate.textContent === label,
+  );
+  if (!button) throw new Error(`no ${label}`);
+  return button;
+}
+
+/** Answers the sign-in a workspace connection opens, in a popup the test can read. */
+function signInPopup() {
+  const popup = { opener: window, location: { href: "about:blank" }, close: vi.fn() };
+  messaging.installations.start.mockResolvedValue({
+    url: "https://sign-in.example.test/authorize",
+  });
+  return { popup, open: vi.spyOn(window, "open").mockReturnValue(popup as never) };
+}
+
+it("keeps Teams' code link and adds an organization through Teams' own sign-in", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["teams"] });
+  messaging.installations.list.mockResolvedValue({
+    available: false,
+    providers: [teamsApp],
+    installations: [],
+  } as never);
+  const { popup, open } = signInPopup();
+  try {
+    await renderOverlay();
+    expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+      "Link DMs",
+      "Add Microsoft Teams organization",
+    ]);
+    await act(async () => buttonLabeled("Add Microsoft Teams organization").click());
+    expect(messaging.installations.start).toHaveBeenCalledWith({ provider: "teams" });
+    expect(popup.location.href).toBe("https://sign-in.example.test/authorize");
+    await act(async () => rowButton("Microsoft Teams", "Link DMs").click());
+    expect(messaging.link.start).toHaveBeenCalledWith({ botId: "bot-1" });
+    expect(messaging.installations.start).toHaveBeenCalledTimes(1);
+  } finally {
+    open.mockRestore();
+  }
+});
+
+it("lists each connected organization with its bot, and disconnects one", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["teams"] });
+  messaging.installations.list.mockResolvedValue({
+    available: false,
+    providers: [teamsApp],
+    installations: [
+      {
+        id: "org-1",
+        provider: "teams",
+        workspaceName: "Contoso",
+        botId: "bot-1",
+        botName: "Chief",
+      },
+      { id: "org-2", provider: "teams", workspaceName: "Fabrikam", botId: "bot-1" },
+    ],
+  } as never);
+  messaging.installations.remove.mockResolvedValue({ ok: true });
+  await renderOverlay();
+  expect(appRow("Microsoft Teams", "Fabrikam, Chief")).toBeDefined();
+  // Direct messages link from Teams' own row, so an organization's menu only disconnects it.
+  const menu = [...appRow("Microsoft Teams", "Contoso, Chief").querySelectorAll("button")];
+  expect(menu.map((button) => button.textContent)).toEqual(["", "Disconnect"]);
+  expect(buttonLabeled("Link DMs")).toBeDefined();
+  await act(async () => rowButton("Microsoft Teams", "Disconnect", "Contoso").click());
+  expect(messaging.installations.remove).toHaveBeenCalledWith({ id: "org-1" });
+});
+
+it("starts each app's workspace connection from that app's own rows", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["slack", "teams"] });
+  messaging.installations.list.mockResolvedValue({
+    available: true,
+    providers: [slackApp, teamsApp],
+    installations: [{ id: "install-1", provider: "slack", workspaceName: "Acme", botId: "bot-1" }],
+  } as never);
+  const { open } = signInPopup();
+  try {
+    await renderOverlay();
+    await act(async () => buttonLabeled("Add workspace").click());
+    expect(messaging.installations.start).toHaveBeenLastCalledWith({ provider: "slack" });
+    await act(async () => buttonLabeled("Add Microsoft Teams organization").click());
+    expect(messaging.installations.start).toHaveBeenLastCalledWith({ provider: "teams" });
+    // Only the Slack workspace links direct messages; Teams links them from its own row.
+    expect(rowButton("Slack", "Link DMs", "Acme")).toBeDefined();
+    await act(async () => rowButton("Microsoft Teams", "Link DMs").click());
+    expect(messaging.link.start).toHaveBeenCalledWith({ botId: "bot-1" });
+  } finally {
+    open.mockRestore();
+  }
 });
 
 it("asks which bot a chat app links to when there are several", async () => {

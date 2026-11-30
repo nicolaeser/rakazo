@@ -1,8 +1,18 @@
 import { ph, t } from "@lingui/core/macro";
 import type { Routine } from "@rakazo/contracts";
-import { formatCron, formatRoutineEnd } from "@rakazo/core";
+import type { RoutineMessageApp } from "@rakazo/core";
+import { formatCron, formatRoutineEnd, isRoutineMessageApp } from "@rakazo/core";
 import { cronLabels } from "@rakazo/i18n/cron";
 import { dateLocaleForUi, getActiveUiLocale } from "../i18n/i18n";
+
+/** A message trigger's name: the chat app it starts from, or a message event from another. */
+function messageTriggerLabel(provider: string): string {
+  const labels: Record<RoutineMessageApp, string> = {
+    slack: t`Slack message`,
+    teams: t`Teams message`,
+  };
+  return isRoutineMessageApp(provider) ? labels[provider] : t`Message event`;
+}
 
 /** Triggers set up on web. Mobile lists them and can remove them, but not add or edit them. */
 export type RoutineWebTrigger = "webhookEnabled" | "githubEnabled" | "messageProvider" | "watch";
@@ -11,16 +21,12 @@ export type RoutineWebTrigger = "webhookEnabled" | "githubEnabled" | "messagePro
 export function routineWebTriggers(
   routine: Pick<Routine, RoutineWebTrigger>,
 ): Array<{ key: RoutineWebTrigger; label: string }> {
-  const message =
-    routine.messageProvider === "slack"
-      ? t`Slack message`
-      : routine.messageProvider === "teams"
-        ? t`Teams message`
-        : t`Message event`;
   return [
     ...(routine.webhookEnabled ? [{ key: "webhookEnabled" as const, label: t`Webhook` }] : []),
     ...(routine.githubEnabled ? [{ key: "githubEnabled" as const, label: t`Git event` }] : []),
-    ...(routine.messageProvider ? [{ key: "messageProvider" as const, label: message }] : []),
+    ...(routine.messageProvider
+      ? [{ key: "messageProvider" as const, label: messageTriggerLabel(routine.messageProvider) }]
+      : []),
     ...(routine.watch ? [{ key: "watch" as const, label: t`When something changes` }] : []),
   ];
 }

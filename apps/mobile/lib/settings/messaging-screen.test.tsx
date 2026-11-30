@@ -374,13 +374,95 @@ it("connects Slack to the default bot with workspace authorization", async () =>
     ),
   ).toEqual(["Connect"]);
   await press("Slack", "Connect");
-  expect(rpc).toHaveBeenCalledWith("messaging/installations/start", {}, expect.anything());
+  expect(rpc).toHaveBeenCalledWith(
+    "messaging/installations/start",
+    { provider: "slack" },
+    expect.anything(),
+  );
   expect(rpc).not.toHaveBeenCalledWith(
     "messaging/link/start",
     expect.anything(),
     expect.anything(),
   );
   expect(Linking.openURL).toHaveBeenCalledWith("https://slack.example.test/authorize");
+});
+
+const slackApp = { provider: "slack", directMessages: "workspace", personalLinkAvailable: false };
+const teamsApp = { provider: "teams", directMessages: "personal", personalLinkAvailable: true };
+
+it("keeps Teams' code link and adds an organization through Teams' own sign-in", async () => {
+  responses["messaging/status"] = { enabled: true, providers: ["teams"], identities: [] };
+  responses["messaging/installations/list"] = {
+    available: false,
+    providers: [teamsApp],
+    installations: [],
+  };
+  responses["messaging/installations/start"] = { url: "https://sign-in.example.test/authorize" };
+  await act(async () => root.render(<MessagingSettings />));
+  await press("Add Microsoft Teams organization", "Add Microsoft Teams organization");
+  expect(rpc).toHaveBeenCalledWith(
+    "messaging/installations/start",
+    { provider: "teams" },
+    expect.anything(),
+  );
+  expect(Linking.openURL).toHaveBeenCalledWith("https://sign-in.example.test/authorize");
+  await press("Microsoft Teams", "Link DMs");
+  expect(rpc).toHaveBeenCalledWith("messaging/link/start", { botId: "bot-1" }, expect.anything());
+});
+
+it("lists each connected organization with its bot, and disconnects one", async () => {
+  responses["messaging/status"] = { enabled: true, providers: ["teams"], identities: [] };
+  responses["messaging/installations/list"] = {
+    available: false,
+    providers: [teamsApp],
+    installations: [
+      {
+        id: "org-1",
+        provider: "teams",
+        workspaceName: "Contoso",
+        botId: "bot-1",
+        botName: "Chief",
+      },
+      { id: "org-2", provider: "teams", workspaceName: "Fabrikam", botId: "bot-1" },
+    ],
+  };
+  await act(async () => root.render(<MessagingSettings />));
+  const teamsRows = [...container.querySelectorAll('[data-row="Microsoft Teams"]')];
+  const contoso = teamsRows.find((row) => row.textContent?.includes("Contoso, Chief"));
+  expect(teamsRows.some((row) => row.textContent?.includes("Fabrikam, Chief"))).toBe(true);
+  // Direct messages link from Teams' own row, so an organization's menu only disconnects it.
+  const actions = [...contoso!.querySelectorAll("button")];
+  expect(actions.map((node) => node.textContent)).not.toContain("Link DMs");
+  await act(async () => actions.find((node) => node.textContent === "Disconnect")!.click());
+  expect(rpc).toHaveBeenCalledWith(
+    "messaging/installations/remove",
+    { id: "org-1" },
+    expect.anything(),
+  );
+});
+
+it("starts each app's workspace connection from that app's own rows", async () => {
+  responses["messaging/status"] = { enabled: true, providers: ["slack", "teams"], identities: [] };
+  responses["messaging/installations/list"] = {
+    available: true,
+    providers: [slackApp, teamsApp],
+    installations: [{ id: "install-1", provider: "slack", workspaceName: "Acme", botId: "bot-1" }],
+  };
+  responses["messaging/installations/start"] = { url: "https://sign-in.example.test/authorize" };
+  const signIns = () =>
+    vi
+      .mocked(rpc)
+      .mock.calls.filter(([path]) => path === "messaging/installations/start")
+      .map(([, input]) => input);
+  await act(async () => root.render(<MessagingSettings />));
+  await press("Add workspace", "Add workspace");
+  expect(signIns()).toEqual([{ provider: "slack" }]);
+  await press("Add Microsoft Teams organization", "Add Microsoft Teams organization");
+  expect(signIns()).toEqual([{ provider: "slack" }, { provider: "teams" }]);
+  // Only the Slack workspace links direct messages; Teams links them from its own row.
+  expect(button("Slack", "Link DMs")).toBeDefined();
+  await press("Microsoft Teams", "Link DMs");
+  expect(rpc).toHaveBeenCalledWith("messaging/link/start", { botId: "bot-1" }, expect.anything());
 });
 
 it("links DMs to the bot that answers in the workspace", async () => {
