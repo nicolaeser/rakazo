@@ -435,3 +435,91 @@ it("keeps a failure to save the installation a fault", async () => {
   f.prisma.messagingInstallation.create.mockRejectedValueOnce(outage);
   await expect(f.manager.complete(actor, state, "code")).rejects.toBe(outage);
 });
+
+/** A connection of a chat app that has a side of its own to end, and the call that ends it. */
+function connected() {
+  const f = fixture();
+  const disconnect = vi.fn(async (_workspaceId: string, _signal: AbortSignal) => undefined);
+  Object.assign(f.provider, { disconnect });
+  const installation = {
+    id: "installation-a",
+    provider: "slack",
+    workspaceId: "T1",
+    spaceId: actor.spaceId,
+    userId: actor.userId,
+    botId: "bot-a",
+    ciphertext: "sealed-token",
+  };
+  f.setInstallation(installation);
+  f.prisma.messagingInstallation.findMany.mockResolvedValue([installation] as never);
+  return { ...f, disconnect };
+}
+type Connected = ReturnType<typeof connected>;
+
+it.each([
+  ["its owner disconnects it", (f: Connected) => f.manager.remove(actor, "installation-a")],
+  [
+    "its bot is deleted",
+    (f: Connected) =>
+      f.manager.removeForBot({ id: "bot-a", spaceId: actor.spaceId, userId: actor.userId }),
+  ],
+  ["its workspace is removed", (f: Connected) => f.manager.removeWorkspace("slack", "T1")],
+])("tells the chat app a connection is over once it is removed, when %s", async (_, remove) => {
+  const f = connected();
+  const removedWhenTold: boolean[] = [];
+  f.disconnect.mockImplementation(async () => {
+    removedWhenTold.push(f.getInstallation() === null);
+  });
+
+  await remove(f);
+
+  // Once, and only after the removal has committed.
+  expect(removedWhenTold).toEqual([true]);
+  expect(f.disconnect).toHaveBeenCalledWith("T1", expect.any(AbortSignal));
+});
+
+it("removes a connection all the same when the chat app cannot be told", async () => {
+  const f = connected();
+  f.disconnect.mockRejectedValue(Object.assign(new Error("refused"), { status: 403 }));
+
+  await expect(f.manager.remove(actor, "installation-a")).resolves.toBeUndefined();
+
+  expect(f.getInstallation()).toBeNull();
+  expect(f.secrets.delete).toHaveBeenCalledWith("sealed-token", stored("installation-a"));
+});
+
+it("tells the chat app again after a failure that can pass", async () => {
+  vi.useFakeTimers();
+  try {
+    const f = connected();
+    f.disconnect.mockRejectedValueOnce(Object.assign(new Error("unavailable"), { status: 503 }));
+
+    const removing = f.manager.remove(actor, "installation-a");
+    await vi.advanceTimersByTimeAsync(1_000);
+    await removing;
+
+    expect(f.disconnect).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  [
+    "belongs to someone else",
+    (f: Connected) => f.manager.remove({ ...actor, userId: "user-b" }, "installation-a"),
+  ],
+  [
+    "changed before it could be removed",
+    async (f: Connected) => {
+      f.prisma.messagingInstallation.deleteMany.mockResolvedValueOnce({ count: 0 });
+      await expect(f.manager.remove(actor, "installation-a")).rejects.toThrow("changed");
+    },
+  ],
+])("tells the chat app nothing about a connection that %s", async (_, attempt) => {
+  const f = connected();
+
+  await attempt(f);
+
+  expect(f.disconnect).not.toHaveBeenCalled();
+});

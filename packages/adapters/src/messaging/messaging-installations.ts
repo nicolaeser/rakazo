@@ -7,8 +7,10 @@ import type {
 } from "@rakazo/adapter-kit";
 import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
 import type { Actor, MessagingInstallationSummary } from "@rakazo/contracts";
+import { deadlineSignal, retry, withAbort } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { IsolationError, isUniqueViolation, runAsSystem } from "@rakazo/db";
+import { bestEffort } from "@rakazo/logging";
 import { credentialDigest } from "../secrets/credential-digest.js";
 import type { SecretCleanup, SecretCleanupDeps } from "../secrets/secret-cleanup.js";
 import {
@@ -18,6 +20,9 @@ import {
   savedSecretIn,
 } from "../secrets/secret-cleanup.js";
 import { installationSenderAddress } from "./installed-messaging-surface.js";
+
+/** How long a removal waits for the chat app to end its side, tries included. */
+const DISCONNECT_TIMEOUT_MS = 10_000;
 
 /**
  * One chat app's connected workspaces. OAuth state is short-lived, single-use and tied to a user,
@@ -270,6 +275,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
   private async removeOwned(installation: {
     id: string;
     provider: string;
+    workspaceId: string;
     spaceId: string;
     userId: string;
     ciphertext: string;
@@ -294,7 +300,26 @@ export class MessagingInstallations implements MessagingInstallationStore {
       if (result.count !== 1) throw new Error("Workspace connection changed; try again");
       await recordSecretCleanup(this.cleanup, tx, removed);
     });
+    await this.endOnPlatform(installation.workspaceId);
     await finishSecretCleanup(this.cleanup, removed);
+  }
+
+  /**
+   * Tells a chat app with a side of its own to end that a connection is removed. It is told now
+   * and not from a job, which could end a connection the person has since made again. The
+   * removal has committed, so a chat app that cannot be told is only logged.
+   */
+  private async endOnPlatform(workspaceId: string): Promise<void> {
+    const disconnect = this.provider.disconnect?.bind(this.provider);
+    if (!disconnect) return;
+    const signal = deadlineSignal(DISCONNECT_TIMEOUT_MS);
+    await bestEffort(
+      `end a removed ${this.provider.provider} connection on the platform`,
+      withAbort(
+        retry(() => disconnect(workspaceId, signal), { attempts: 3, signal }),
+        signal,
+      ),
+    );
   }
 
   async isActive(id: string): Promise<boolean> {
