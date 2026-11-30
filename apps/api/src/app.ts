@@ -915,6 +915,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
           messagingInstallations,
           delivery: messagingDelivery,
           teamChat,
+          realtime,
         })
       : undefined;
 
