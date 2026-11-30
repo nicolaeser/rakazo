@@ -11,6 +11,10 @@ export const teamsMessaging = defineMessagingPlatform({
     teamsAppId: { name: "TEAMS_APP_ID", required: true },
     teamsAppPassword: { name: "TEAMS_APP_PASSWORD", required: true },
     teamsAppTenantId: { name: "TEAMS_APP_TENANT_ID", required: true },
+    /** `MultiTenant` when the registration serves other organizations; single-tenant otherwise. */
+    teamsAppType: { name: "TEAMS_APP_TYPE" },
+    /** `true` once the registration's sign-in redirect is set up, so organizations can connect. */
+    teamsWorkspaceInstall: { name: "TEAMS_WORKSPACE_INSTALL" },
   },
   mount(env) {
     const config = {
