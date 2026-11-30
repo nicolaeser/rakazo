@@ -344,27 +344,6 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
       fixture({ enabled: true, providers: ["slack", "teams"], identities: [], openSignup: false }),
     ),
   );
-  await page.route("**/rpc/messaging/installations/list", (route) =>
-    route.fulfill(
-      fixture({
-        available: true,
-        personalLinkAvailable: false,
-        providers: [
-          { provider: "slack", directMessages: "workspace", personalLinkAvailable: false },
-          { provider: "teams", directMessages: "personal", personalLinkAvailable: true },
-        ],
-        installations: [
-          {
-            id: "install-teams",
-            provider: "teams",
-            workspaceName: "Contoso",
-            botId: "bot-1",
-            botName: "Chief",
-          },
-        ],
-      }),
-    ),
-  );
   await page.route("**/rpc/messaging/channels/list", (route) => route.fulfill(fixture([])));
   await page.route("**/rpc/messaging/connections/list", (route) => route.fulfill(fixture([])));
   await page
@@ -377,16 +356,71 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
     started.push(route.request().postDataJSON()?.json?.provider);
     return route.fulfill(fixture({ url: new URL("/teams-test-authorize", page.url()).href }));
   });
+  // The connected organization; it answers as the person's own bot once their bots are listed.
+  let organization = { id: "install-teams", botName: "", botId: "" };
+  const botMoves: unknown[] = [];
+  await page.route("**/rpc/messaging/installations/setBot", (route) => {
+    botMoves.push(route.request().postDataJSON()?.json);
+    // The organization's rooms start again with the new bot, under a new id.
+    organization = { id: "install-teams-2", botId: "bot-lead", botName: "Lead" };
+    return route.fulfill(fixture({ ...organization, provider: "teams", workspaceName: "Contoso" }));
+  });
+  const directMessages: unknown[] = [];
+  await page.route("**/rpc/messaging/installations/setDirectMessages", (route) => {
+    directMessages.push(route.request().postDataJSON()?.json);
+    return route.fulfill(fixture({ ok: true }));
+  });
   const stamp = Date.now();
   const name = `Teams setup ${stamp}`;
   await signup(page, `teams-setup-${stamp}@rakazo.test`, "password12", name);
   await completeOnboarding(page);
+  // Routed after onboarding, which reads the list too, so the organization can wait for the
+  // person's own bot and its menu can offer their other one.
+  let ownBot!: (bot: { id: string; name: string }) => void;
+  const ownBotListed = new Promise<{ id: string; name: string }>((resolve) => {
+    ownBot = resolve;
+  });
+  await page.route("**/rpc/messaging/installations/list", async (route) => {
+    const bot = await ownBotListed;
+    if (!organization.botId) organization = { ...organization, botId: bot.id, botName: bot.name };
+    await route.fulfill(
+      fixture({
+        available: true,
+        personalLinkAvailable: false,
+        providers: [
+          { provider: "slack", directMessages: "workspace", personalLinkAvailable: false },
+          { provider: "teams", directMessages: "personal", personalLinkAvailable: true },
+        ],
+        installations: [
+          {
+            ...organization,
+            provider: "teams",
+            workspaceName: "Contoso",
+            botChangeable: true,
+            answersDirectMessages: false,
+          },
+        ],
+      }),
+    );
+  });
+  await page.route("**/rpc/bots/list", async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    ownBot(payload.json[0]);
+    payload.json.push({ ...payload.json[0], id: "bot-lead", name: "Lead" });
+    await route.fulfill({
+      response,
+      contentType: "application/json",
+      body: JSON.stringify(payload),
+    });
+  });
   await page.getByRole("button", { name: new RegExp(name) }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByTestId("settings-nav-messaging").click();
   const settings = page.getByTestId("messaging-settings");
   // The connected organization, Teams' own DM link, and adding another, each on its own row.
-  await expect(settings.getByText("Contoso, Chief")).toBeVisible();
+  const { name: ownBotName } = await ownBotListed;
+  await expect(settings.getByText(`Contoso, ${ownBotName}`)).toBeVisible();
   await expect(settings.getByRole("button", { name: "Link DMs", exact: true })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Connect Slack", exact: true })).toBeEnabled();
   const addOrganization = settings.getByRole("button", {
@@ -401,6 +435,22 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   await expect(popup.getByRole("heading", { name: "Organization sign-in" })).toBeVisible();
   expect(started).toEqual(["teams"]);
   await popup.close();
+
+  // The organization's menu moves it to another bot and turns on answering unlinked DMs.
+  const options = settings.getByRole("button", { name: "Options for Microsoft Teams" });
+  await options.click();
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Answer unlinked DMs", exact: true }),
+  ).not.toBeChecked();
+  await page.getByRole("menuitem", { name: "Change bot", exact: true }).hover();
+  await expect(page.getByRole("menuitem", { name: "Lead", exact: true })).toBeVisible();
+  await captureScreenshot(page, testInfo, "messaging-teams-organization-menu");
+  await page.getByRole("menuitem", { name: "Lead", exact: true }).click();
+  await expect(settings.getByText("Contoso, Lead")).toBeVisible();
+  expect(botMoves).toEqual([{ id: "install-teams", botId: "bot-lead" }]);
+  await options.click();
+  await page.getByRole("menuitemcheckbox", { name: "Answer unlinked DMs", exact: true }).click();
+  await expect.poll(() => directMessages).toEqual([{ id: "install-teams-2", enabled: true }]);
 });
 
 test("Discord links DMs with a code and adds servers through its own page", async ({

@@ -13,6 +13,8 @@ const messaging = vi.hoisted(() => ({
     list: vi.fn(async () => ({ available: false, installations: [] })),
     start: vi.fn(),
     remove: vi.fn(),
+    setBot: vi.fn(),
+    setDirectMessages: vi.fn(),
   },
   channels: { list: vi.fn(async () => []), respond: vi.fn(), leave: vi.fn() },
   connections: { list: vi.fn(async () => []), respond: vi.fn(), revoke: vi.fn() },
@@ -88,6 +90,24 @@ vi.mock("@rakazo/ui-web", () => {
     ),
     DropdownMenuItem: ({ children, onClick, disabled }: ComponentProps<"button">) => (
       <button type="button" disabled={disabled} onClick={onClick}>
+        {children}
+      </button>
+    ),
+    DropdownMenuCheckboxItem: ({
+      children,
+      checked,
+      onCheckedChange,
+    }: {
+      children?: ReactNode;
+      checked: boolean;
+      onCheckedChange: (checked: boolean) => void;
+    }) => (
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={checked}
+        onClick={() => onCheckedChange(!checked)}
+      >
         {children}
       </button>
     ),
@@ -418,6 +438,108 @@ it("lists each connected organization with its bot, and disconnects one", async 
   expect(buttonLabeled("Link DMs")).toBeDefined();
   await act(async () => rowButton("Microsoft Teams", "Disconnect", "Contoso").click());
   expect(messaging.installations.remove).toHaveBeenCalledWith({ id: "org-1" });
+});
+
+const contoso = {
+  id: "org-1",
+  provider: "teams",
+  workspaceName: "Contoso",
+  botId: "bot-1",
+  botName: "Chief",
+};
+
+it("moves an organization to another bot and reads it again under its new id", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["teams"] });
+  messaging.installations.list.mockResolvedValue({
+    available: false,
+    providers: [teamsApp],
+    installations: [{ ...contoso, botChangeable: true }],
+  } as never);
+  api.bots.list.mockResolvedValue([
+    { id: "bot-1", name: "Chief" },
+    { id: "bot-2", name: "Lead" },
+  ]);
+  messaging.installations.setBot.mockResolvedValue({ ...contoso, id: "org-2", botId: "bot-2" });
+  await renderOverlay();
+  expect(rowButton("Microsoft Teams", "Change bot", "Contoso")).toBeDefined();
+  expect(rowButton("Microsoft Teams", "Chief", "Contoso").disabled).toBe(true);
+  messaging.installations.list.mockResolvedValue({
+    available: false,
+    providers: [teamsApp],
+    installations: [{ ...contoso, id: "org-2", botId: "bot-2", botName: "Lead" }],
+  } as never);
+  await act(async () => rowButton("Microsoft Teams", "Lead", "Contoso").click());
+  expect(messaging.installations.setBot).toHaveBeenCalledWith({ id: "org-1", botId: "bot-2" });
+  expect(appRow("Microsoft Teams", "Contoso, Lead")).toBeDefined();
+});
+
+it("offers no other bot for an organization held in another Space", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["teams"] });
+  messaging.installations.list.mockResolvedValue({
+    available: false,
+    providers: [teamsApp],
+    installations: [{ ...contoso, botId: "bot-elsewhere", botChangeable: true }],
+  } as never);
+  api.bots.list.mockResolvedValue([
+    { id: "bot-1", name: "Chief" },
+    { id: "bot-2", name: "Lead" },
+  ]);
+  await renderOverlay();
+  expect(() => rowButton("Microsoft Teams", "Change bot", "Contoso")).toThrow();
+});
+
+it("turns on an organization's bot answering unlinked DMs from its menu", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["teams"] });
+  messaging.installations.list.mockResolvedValue({
+    available: false,
+    providers: [teamsApp],
+    installations: [{ ...contoso, answersDirectMessages: false }],
+  } as never);
+  messaging.installations.setDirectMessages.mockResolvedValue({ ok: true });
+  await renderOverlay();
+  const item = rowButton("Microsoft Teams", "Answer unlinked DMs", "Contoso");
+  expect(item.getAttribute("aria-checked")).toBe("false");
+  await act(async () => item.click());
+  expect(messaging.installations.setDirectMessages).toHaveBeenCalledWith({
+    id: "org-1",
+    enabled: true,
+  });
+});
+
+it("keeps a Slack workspace's menu as it was beside an organization with the new choices", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["slack", "teams"] });
+  messaging.installations.list.mockResolvedValue({
+    available: true,
+    providers: [
+      { ...slackApp, canConnect: true },
+      { ...teamsApp, canConnect: true },
+    ],
+    installations: [
+      { id: "install-1", provider: "slack", workspaceName: "Acme", botId: "bot-1" },
+      { ...contoso, botChangeable: true, answersDirectMessages: false },
+    ],
+  } as never);
+  api.bots.list.mockResolvedValue([
+    { id: "bot-1", name: "Chief" },
+    { id: "bot-2", name: "Lead" },
+  ]);
+  await renderOverlay();
+  const menu = [...appRow("Slack", "Acme").querySelectorAll("button")];
+  expect(menu.map((button) => button.textContent)).toEqual(["", "Link DMs", "Disconnect"]);
+});
+
+it("offers no way to connect an organization to a person who may not", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["teams"] });
+  messaging.installations.list.mockResolvedValue({
+    available: false,
+    providers: [{ ...teamsApp, canConnect: false }],
+    installations: [contoso],
+  } as never);
+  await renderOverlay();
+  // Their own organization and their own personal chat stay.
+  expect(appRow("Microsoft Teams", "Contoso, Chief")).toBeDefined();
+  expect(buttonLabeled("Link DMs")).toBeDefined();
+  expect(container.textContent).not.toContain("Add Microsoft Teams organization");
 });
 
 it("starts each app's workspace connection from that app's own rows", async () => {

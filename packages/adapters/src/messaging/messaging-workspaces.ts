@@ -10,22 +10,14 @@ import type { PrismaClient } from "@rakazo/db";
 import { runAsSystem } from "@rakazo/db";
 import { credentialDigest } from "../secrets/credential-digest.js";
 import { installationOfRoomKey, installationRoomKey } from "./installation-room-key.js";
-import type { MessagingInstallations } from "./messaging-installations.js";
+import type {
+  MessagingInstallations,
+  MessagingWorkspaceServing,
+} from "./messaging-installations.js";
 
-export type MessagingWorkspaceProvider = {
+/** One chat app's connections and how the deployment serves them, as their store was built. */
+export type MessagingWorkspaceProvider = MessagingWorkspaceServing & {
   installations: MessagingInstallations;
-  /**
-   * True when the deployment's one registration serves every workspace: a connection then holds no
-   * credential of its own, only who answers the workspace's rooms, and its messages stay on the
-   * deployment's surface. Otherwise each workspace installs the app with its own credential and
-   * is served on its own surface.
-   */
-  sharedCredential: boolean;
-  /**
-   * Whether its platform names the workspace a direct message came from, so a connection can be
-   * set to answer the people in its workspace who linked no bot of their own.
-   */
-  directWorkspaces: boolean;
 };
 
 /** The workspaces people connected, across every chat app that connects one. */
@@ -44,7 +36,10 @@ export class MessagingWorkspaces {
     }));
   }
 
-  /** `connectable`, with whether this person can link their own direct messages on each. */
+  /**
+   * `connectable`, with whether this person can link their own direct messages on each and
+   * connect a workspace of it from their open Space.
+   */
   status(actor: Actor): Promise<MessagingConnectableProvider[]> {
     return Promise.all(
       this.providers.map(async ({ installations, sharedCredential }) => ({
@@ -53,6 +48,7 @@ export class MessagingWorkspaces {
         // Personal direct messages link with a code whether or not a workspace is connected.
         personalLinkAvailable:
           sharedCredential || (await installations.canLinkPersonalMessages(actor)),
+        canConnect: await installations.canConnect(actor),
       })),
     );
   }
@@ -93,13 +89,19 @@ export class MessagingWorkspaces {
   }
 
   /** Moves a connection to another of its holder's bots; it comes back under a new id. */
-  async setBot(_actor: Actor, _id: string, _botId: string): Promise<MessagingInstallationSummary> {
-    throw new ClientError("BAD_REQUEST", "This connection's bot cannot be changed.");
+  async setBot(actor: Actor, id: string, botId: string): Promise<MessagingInstallationSummary> {
+    for (const { installations } of this.providers) {
+      const moved = await installations.setBot(actor, id, botId);
+      if (moved) return moved;
+    }
+    throw new ClientError("NOT_FOUND", "Connection not found");
   }
 
   /** Sets whether a connection's bot answers people in the workspace who linked none of their own. */
-  async setDirectMessages(_actor: Actor, _id: string, _enabled: boolean): Promise<void> {
-    throw new ClientError("BAD_REQUEST", "This connection has no such choice.");
+  async setDirectMessages(actor: Actor, id: string, enabled: boolean): Promise<void> {
+    for (const { installations } of this.providers)
+      if (await installations.setDirectMessages(actor, id, enabled)) return;
+    throw new ClientError("NOT_FOUND", "Connection not found");
   }
 
   async isActive(id: string): Promise<boolean> {
@@ -125,6 +127,27 @@ export class MessagingWorkspaces {
       installationSpaceId: connection.spaceId,
       installationBotId: connection.botId,
       conversationKey: installationRoomKey(connection.id, event.conversationKey ?? event.threadId),
+    };
+  }
+
+  /**
+   * A direct message from someone who linked no bot of their own, addressed to the bot their
+   * workspace's connection answers such people with. Each person has one conversation with it,
+   * filed under the connection as its rooms are, so it ends with the connection as they do. Null
+   * when the workspace has no connection set to answer them.
+   */
+  async routeDirect(event: MessagingInboundMessage): Promise<MessagingInboundMessage | null> {
+    if (!event.isDirect || !event.workspaceId || event.installationBotId) return null;
+    const served = this.find(event.provider);
+    if (!served?.sharedCredential || !served.directWorkspaces) return null;
+    const connection = await served.installations.activeWorkspace(event.workspaceId);
+    if (!connection?.answersDirectMessages) return null;
+    return {
+      ...event,
+      installationId: connection.id,
+      installationSpaceId: connection.spaceId,
+      installationBotId: connection.botId,
+      conversationKey: installationRoomKey(connection.id, event.from),
     };
   }
 

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { MessagingInboundMessage } from "@rakazo/adapter-kit";
+import type { MessagingInboundMessage, MessagingSurface } from "@rakazo/adapter-kit";
 import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
 import type { Actor } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
+import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
 import {
   asSystem,
@@ -10,12 +11,14 @@ import {
   provisionMessagingIdentity,
   runAsSystem,
   runAsTenant,
+  SpaceOwnerRequiredError,
 } from "@rakazo/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SlackInstallProvider } from "../providers/messaging/slack/slack-install-provider.js";
 import { TeamsWorkspaceAuthorizer } from "../providers/messaging/teams/teams-workspace-authorizer.js";
 import { fakeCleanupJobs } from "../secrets/secret-cleanup.test-support.js";
 import { EncryptedSecretStore } from "../secrets/secrets.js";
+import { installedMessaging } from "./messaging-composition.js";
 import { MessagingInstallations } from "./messaging-installations.js";
 import { MessagingWorkspaces } from "./messaging-workspaces.js";
 
@@ -23,6 +26,8 @@ const APP_ID = "33333333-3333-4333-8333-333333333333";
 /** A tenant and a Slack team of this run only: other suites share the database. */
 const TENANT = randomUUID();
 const TEAM = `T-${randomUUID()}`;
+/** The organization the registration itself belongs to. */
+const HOME = randomUUID();
 
 const describePostgres =
   process.env.VERIFY_DATABASE && process.env.DATABASE_URL ? describe : describe.skip;
@@ -32,8 +37,15 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
   let close: () => Promise<void>;
   let workspaces: MessagingWorkspaces;
   let teamsOnly: MessagingInstallations;
+  /** A registration whose sign-in only ever returns its own organization. */
+  let homeOnly: MessagingInstallations;
   const actors: Actor[] = [];
   const bots: string[] = [];
+  const secrets = new EncryptedSecretStore("fake-test-encryption-key");
+  const admins = new Set<string>();
+  const isServerAdmin = async (userId: string) => admins.has(userId);
+  /** The organization Microsoft says the next person signed in to. */
+  let signedInTo = TENANT;
   const slackFetch = vi.fn<typeof fetch>(async () =>
     Response.json({ ok: true, access_token: "fake-install-token", team: { id: TEAM, name: "A" } }),
   );
@@ -47,8 +59,8 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
             Buffer.from(
               JSON.stringify({
                 aud: APP_ID,
-                tid: TENANT,
-                iss: `https://login.microsoftonline.com/${TENANT}/v2.0`,
+                tid: signedInTo,
+                iss: `https://login.microsoftonline.com/${signedInTo}/v2.0`,
                 exp: Math.floor(Date.now() / 1000) + 3600,
               }),
             ).toString("base64url"),
@@ -71,6 +83,68 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
         provider_workspaceId: { provider, workspaceId: provider === "teams" ? TENANT : TEAM },
       },
     });
+  const answers = (provider: string, externalKey: string) =>
+    workspaces.answersRoom({ provider, externalKey });
+  const anotherBot = (index: number) =>
+    system.bot.create({
+      data: {
+        spaceId: actors[index]!.spaceId,
+        userId: actors[index]!.userId,
+        name: "Second",
+        color: "ink",
+      },
+    });
+  /** Direct messages people linked themselves, which belong to no connection. */
+  const linkedChats = () =>
+    system.messagingIdentity.findMany({
+      where: { provider: "teams", botId: { in: bots } },
+      orderBy: { id: "asc" },
+    });
+  /** Runs writes at once, each sealing only after all of them read what they are to replace. */
+  async function afterAllRead(writes: Array<() => Promise<unknown>>) {
+    const put = secrets.put.bind(secrets);
+    const read = deferred();
+    const sealing = vi.spyOn(secrets, "put").mockImplementation(async (...args) => {
+      await read.promise;
+      return put(...args);
+    });
+    try {
+      const settled = Promise.allSettled(writes.map((write) => write()));
+      await vi.waitFor(() => expect(sealing).toHaveBeenCalledTimes(writes.length), 10_000);
+      read.resolve();
+      return await settled;
+    } finally {
+      sealing.mockRestore();
+    }
+  }
+  /** Runs with the second person as a plain member of the first one's Space, with a bot there. */
+  async function asPlainMember(run: (member: Actor, botId: string) => Promise<void>) {
+    const space = await system.space.findUniqueOrThrow({ where: { id: actors[0]!.spaceId } });
+    const member = { ...actors[1]!, spaceId: space.id };
+    const joined = {
+      organizationId: space.organizationId,
+      userId: member.userId,
+      role: "member",
+      createdAt: new Date(),
+    };
+    const { id: memberId } = await system.member.create({ data: { id: randomUUID(), ...joined } });
+    try {
+      // Joining the organization may already have added them to its Space.
+      await system.spaceMember.upsert({
+        where: { spaceId_userId: { spaceId: space.id, userId: member.userId } },
+        update: { role: "member" },
+        create: { id: randomUUID(), spaceId: space.id, ...joined },
+      });
+      const bot = await system.bot.create({
+        data: { spaceId: space.id, userId: member.userId, name: "Member's", color: "ink" },
+      });
+      await run(member, bot.id);
+    } finally {
+      await system.bot.deleteMany({ where: { spaceId: space.id, userId: member.userId } });
+      await system.spaceMember.deleteMany({ where: { spaceId: space.id, userId: member.userId } });
+      await system.member.delete({ where: { id: memberId } });
+    }
+  }
   const room = (overrides: Partial<MessagingInboundMessage> = {}): MessagingInboundMessage => ({
     type: "message",
     provider: "teams",
@@ -112,7 +186,6 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
       });
       bots.push(ids.botId);
     }
-    const secrets = new EncryptedSecretStore("fake-test-encryption-key");
     const jobs = fakeCleanupJobs().jobs;
     const slack = new SlackInstallProvider(
       {
@@ -127,25 +200,44 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
       {
         appId: APP_ID,
         appPassword: "fake-app-password",
-        tenantId: "11111111-1111-4111-8111-111111111111",
+        tenantId: HOME,
         appType: "MultiTenant",
         redirectUri: "https://api.example.test/api/v1/messaging/install/teams/callback",
       },
       microsoftFetch,
     );
-    teamsOnly = new MessagingInstallations(prisma, secrets, teams, jobs);
+    const served = { sharedCredential: true, directWorkspaces: true };
+    teamsOnly = new MessagingInstallations(prisma, secrets, teams, jobs, {
+      ...served,
+      homeWorkspaceId: HOME,
+      isServerAdmin,
+    });
+    homeOnly = new MessagingInstallations(
+      prisma,
+      secrets,
+      new TeamsWorkspaceAuthorizer({
+        appId: APP_ID,
+        appPassword: "fake-app-password",
+        tenantId: HOME,
+        redirectUri: "https://api.example.test/api/v1/messaging/install/teams/callback",
+      }),
+      jobs,
+      { ...served, homeWorkspaceId: HOME, isServerAdmin },
+    );
     workspaces = new MessagingWorkspaces(prisma, [
       {
         installations: new MessagingInstallations(prisma, secrets, slack, jobs),
         sharedCredential: false,
         directWorkspaces: false,
       },
-      { installations: teamsOnly, sharedCredential: true, directWorkspaces: true },
+      { installations: teamsOnly, ...served },
     ]);
   });
   beforeEach(() => {
     slackFetch.mockClear();
     microsoftFetch.mockClear();
+    admins.clear();
+    signedInTo = TENANT;
   });
   afterAll(async () => {
     if (prisma)
@@ -194,8 +286,18 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
       { provider: "teams", workspaceName: "Fabrikam", botId: bots[0]! },
     ]);
     expect(await workspaces.status(actors[0]!)).toEqual([
-      { provider: "slack", directMessages: "workspace", personalLinkAvailable: false },
-      { provider: "teams", directMessages: "personal", personalLinkAvailable: true },
+      {
+        provider: "slack",
+        directMessages: "workspace",
+        personalLinkAvailable: false,
+        canConnect: true,
+      },
+      {
+        provider: "teams",
+        directMessages: "personal",
+        personalLinkAvailable: true,
+        canConnect: true,
+      },
     ]);
   });
 
@@ -269,8 +371,6 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
   it("takes no answer for a room of an organization that disconnected, and refuses no other room", async () => {
     await connect(0, "teams");
     const { id } = (await row("teams"))!;
-    const answers = (provider: string, externalKey: string) =>
-      workspaces.answersRoom({ provider, externalKey });
     expect(await answers("teams", `${id}:19:fake-room@thread.tacv2`)).toBe(true);
 
     await workspaces.remove(actors[0]!, id);
@@ -280,5 +380,278 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
     expect(await answers("teams", "19:fake-room@thread.tacv2")).toBe(true);
     // A workspace with its own credential is refused by its own surface, never here.
     expect(await answers("slack", `${id}:C-fake`)).toBe(true);
+  });
+
+  it("tells a plain member of the Space that only its owner connects an organization", async () => {
+    await asPlainMember(async (member) => {
+      expect(
+        (await workspaces.status(member)).map(({ provider, canConnect }) => [provider, canConnect]),
+      ).toEqual([
+        ["slack", true],
+        ["teams", false],
+      ]);
+    });
+  });
+
+  it("starts an organization's sign-in for an owner of the Space only", async () => {
+    await asPlainMember(async (member, botId) => {
+      const begin = (provider: string) =>
+        runAsTenant(member, () => workspaces.start(member, { botId, provider }));
+      await expect(begin("teams")).rejects.toBeInstanceOf(SpaceOwnerRequiredError);
+      // A workspace with its own credential connects for anyone, as before.
+      expect(new URL(await begin("slack")).hostname).toBe("slack.com");
+    });
+  });
+
+  it("finishes no sign-in for someone who stopped being the Space's owner meanwhile", async () => {
+    const started = await state(0, "teams");
+    const membership = { spaceId: actors[0]!.spaceId, userId: actors[0]!.userId };
+    await system.spaceMember.updateMany({ where: membership, data: { role: "member" } });
+    try {
+      await expect(workspaces.complete(actors[0]!, started, "fake-code")).rejects.toBeInstanceOf(
+        MessagingInstallRefusedError,
+      );
+    } finally {
+      await system.spaceMember.updateMany({ where: membership, data: { role: "owner" } });
+    }
+    expect(microsoftFetch).not.toHaveBeenCalled();
+    expect(await row("teams")).toBeNull();
+  });
+
+  it("offers a registration that serves only its own organization to a server admin alone", async () => {
+    const begin = () => runAsTenant(actors[0]!, () => homeOnly.start(actors[0]!, bots[0]!));
+    expect(await homeOnly.canConnect(actors[0]!)).toBe(false);
+    await expect(begin()).rejects.toMatchObject({ kind: "FORBIDDEN" });
+    admins.add(actors[0]!.userId);
+    expect(await homeOnly.canConnect(actors[0]!)).toBe(true);
+    expect(new URL(await begin()).pathname).toBe(`/${HOME}/oauth2/v2.0/authorize`);
+  });
+
+  it("connects the registration's own organization for a server admin only, as composed", async () => {
+    // Built as the server builds it, so the home organization and the lookup reach the rule.
+    signedInTo = HOME;
+    vi.stubGlobal("fetch", microsoftFetch);
+    const home = () =>
+      system.messagingInstallation.findUnique({
+        where: { provider_workspaceId: { provider: "teams", workspaceId: HOME } },
+      });
+    try {
+      const { installations: composed } = installedMessaging(
+        prisma,
+        secrets,
+        {
+          apiUrl: "https://api.example.test",
+          teamsWorkspaceInstall: "true",
+          teamsAppId: APP_ID,
+          teamsAppPassword: "fake-app-password",
+          teamsAppTenantId: HOME,
+          teamsAppType: "MultiTenant",
+        },
+        {
+          platforms: () => [
+            {
+              provider: "teams",
+              capabilities: { direct: true, groups: true, receipt: null },
+              homeWorkspaceId: HOME,
+            },
+          ],
+        } as unknown as MessagingSurface,
+        fakeCleanupJobs().jobs,
+        { named: true, includes: isServerAdmin },
+      );
+      const signIn = async () => {
+        const url = await runAsTenant(actors[0]!, () =>
+          composed!.start(actors[0]!, { botId: bots[0]!, provider: "teams" }),
+        );
+        return composed!.complete(actors[0]!, new URL(url).searchParams.get("state")!, "fake-code");
+      };
+      await expect(signIn()).rejects.toBeInstanceOf(MessagingInstallRefusedError);
+      expect(await home()).toBeNull();
+      admins.add(actors[0]!.userId);
+      await signIn();
+      expect(await home()).toMatchObject({ userId: actors[0]!.userId, botId: bots[0]! });
+    } finally {
+      vi.unstubAllGlobals();
+      await system.messagingInstallation.deleteMany({
+        where: { provider: "teams", workspaceId: HOME },
+      });
+    }
+  });
+
+  it("lists what its holder can change on an organization, and nothing more on a workspace with its own credential", async () => {
+    await connect(0, "slack");
+    await connect(0, "teams");
+    const [slack, teams] = [(await row("slack"))!, (await row("teams"))!];
+    expect(await workspaces.list(actors[0]!)).toEqual([
+      {
+        id: slack.id,
+        provider: "slack",
+        workspaceName: "A",
+        botId: bots[0]!,
+        botName: expect.any(String),
+      },
+      {
+        id: teams.id,
+        provider: "teams",
+        workspaceName: "Fabrikam",
+        botId: bots[0]!,
+        botName: expect.any(String),
+        botChangeable: true,
+        answersDirectMessages: false,
+      },
+    ]);
+  });
+
+  it("lets the holder choose whether the bot answers the organization's direct messages", async () => {
+    const { id } = (await row("teams"))!;
+    await workspaces.setDirectMessages(actors[0]!, id, true);
+    expect(await teamsOnly.activeWorkspace(TENANT)).toMatchObject({ answersDirectMessages: true });
+    expect(await workspaces.list(actors[0]!)).toContainEqual(
+      expect.objectContaining({ id, answersDirectMessages: true }),
+    );
+  });
+
+  it("takes that choice from nobody but the holder", async () => {
+    const { id } = (await row("teams"))!;
+    await expect(workspaces.setDirectMessages(actors[1]!, id, false)).rejects.toMatchObject({
+      kind: "NOT_FOUND",
+    });
+    expect(await row("teams")).toMatchObject({ answersDirectMessages: true });
+  });
+
+  it("gives a workspace with its own credential no such choice and no change of bot", async () => {
+    const before = (await row("slack"))!;
+    const second = await anotherBot(0);
+    await expect(workspaces.setDirectMessages(actors[0]!, before.id, true)).rejects.toMatchObject({
+      kind: "BAD_REQUEST",
+    });
+    await expect(workspaces.setBot(actors[0]!, before.id, second.id)).rejects.toMatchObject({
+      kind: "BAD_REQUEST",
+    });
+    expect(await row("slack")).toEqual(before);
+    await system.bot.delete({ where: { id: second.id } });
+  });
+
+  it("moves an organization to another of its holder's bots under a new connection, with its choices", async () => {
+    const before = (await row("teams"))!;
+    const linked = await linkedChats();
+    expect(linked).not.toEqual([]);
+    const second = await anotherBot(0);
+
+    const moved = await workspaces.setBot(actors[0]!, before.id, second.id);
+
+    expect(moved).toEqual({
+      id: expect.not.stringMatching(before.id),
+      provider: "teams",
+      workspaceName: "Fabrikam",
+      botId: second.id,
+      botName: "Second",
+      botChangeable: true,
+      answersDirectMessages: true,
+    });
+    expect(await row("teams")).toMatchObject({
+      id: moved.id,
+      botId: second.id,
+      userId: actors[0]!.userId,
+      createdAt: before.createdAt,
+    });
+    // The sealed value moved with the record it is bound to.
+    expect((await teamsOnly.getById(moved.id))?.credential).toBe(TENANT);
+    // The earlier bot's rooms end, and the organization's rooms start again with the new one.
+    expect(await answers("teams", `${before.id}:19:fake-room@thread.tacv2`)).toBe(false);
+    expect(await workspaces.routeRoom(room())).toMatchObject({
+      installationBotId: second.id,
+      conversationKey: `${moved.id}:19:fake-room@thread.tacv2`,
+    });
+    expect(await linkedChats()).toEqual(linked);
+  });
+
+  it("moves an organization to no bot but the holder's own", async () => {
+    const before = (await row("teams"))!;
+    await expect(workspaces.setBot(actors[0]!, before.id, bots[1]!)).rejects.toMatchObject({
+      kind: "NOT_FOUND",
+    });
+    expect(await row("teams")).toEqual(before);
+  });
+
+  it("changes an organization's bot for nobody but its holder", async () => {
+    const before = (await row("teams"))!;
+    await expect(workspaces.setBot(actors[1]!, before.id, bots[1]!)).rejects.toMatchObject({
+      kind: "NOT_FOUND",
+    });
+    expect(await row("teams")).toEqual(before);
+  });
+
+  it("keeps one connection when its bot is changed twice at once", async () => {
+    const before = (await row("teams"))!;
+    const results = await afterAllRead([
+      () => workspaces.setBot(actors[0]!, before.id, bots[0]!),
+      () => workspaces.setBot(actors[0]!, before.id, bots[0]!),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(results.find((result) => result.status === "rejected")?.reason).toBeInstanceOf(
+      ClientError,
+    );
+    const after = (await row("teams"))!;
+    expect(after).toMatchObject({ botId: bots[0]!, answersDirectMessages: true });
+    expect(after.id).not.toBe(before.id);
+  });
+
+  it("hands an organization someone else holds to a server admin who signs in to it", async () => {
+    const before = (await row("teams"))!;
+    const linked = await linkedChats();
+    admins.add(actors[1]!.userId);
+
+    await connect(1, "teams");
+
+    const after = (await row("teams"))!;
+    expect(after).toMatchObject({
+      spaceId: actors[1]!.spaceId,
+      userId: actors[1]!.userId,
+      botId: bots[1]!,
+      // The earlier holder's choice is not the new holder's.
+      answersDirectMessages: false,
+    });
+    expect(after.id).not.toBe(before.id);
+    expect((await teamsOnly.getById(after.id))?.credential).toBe(TENANT);
+    expect(await workspaces.list(actors[0]!)).not.toContainEqual(
+      expect.objectContaining({ provider: "teams" }),
+    );
+    // The earlier holder's rooms end, and the organization's rooms start again with the admin's bot.
+    expect(await answers("teams", `${before.id}:19:fake-room@thread.tacv2`)).toBe(false);
+    expect(await workspaces.routeRoom(room())).toMatchObject({
+      installationSpaceId: actors[1]!.spaceId,
+      installationBotId: bots[1]!,
+      conversationKey: `${after.id}:19:fake-room@thread.tacv2`,
+    });
+    expect(await linkedChats()).toEqual(linked);
+  });
+
+  it("gives an organization to one of two server admins who take it over at once", async () => {
+    const before = (await row("teams"))!;
+    const taker = await anotherBot(0);
+    const other = await anotherBot(1);
+    admins.add(actors[0]!.userId).add(actors[1]!.userId);
+    const begin = async (index: number, botId: string) =>
+      new URL(
+        await runAsTenant(actors[index]!, () =>
+          workspaces.start(actors[index]!, { botId, provider: "teams" }),
+        ),
+      ).searchParams.get("state")!;
+    const states = [await begin(0, taker.id), await begin(1, other.id)];
+
+    const results = await afterAllRead(
+      states.map(
+        (started, index) => () => workspaces.complete(actors[index]!, started, "fake-code"),
+      ),
+    );
+
+    const refused = results.filter((result) => result.status === "rejected");
+    expect(refused.map((result) => result.reason)).toEqual([
+      expect.any(MessagingInstallRefusedError),
+    ]);
+    const after = (await row("teams"))!;
+    expect(after.id).not.toBe(before.id);
+    expect([taker.id, other.id]).toContain(after.botId);
   });
 });

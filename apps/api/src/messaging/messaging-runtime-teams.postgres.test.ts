@@ -15,6 +15,7 @@ import {
   asSystem,
   createDb,
   createThreadEvents,
+  issueMessagingLinkCode,
   provisionMessagingIdentity,
   runAsSystem,
   runAsTenant,
@@ -59,6 +60,8 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
   /** Owns the bot the deployment answers its own organization's rooms with. */
   let operator: Person;
   let connectionId: string;
+  /** Everyone given an account here, removed with their Spaces at the end. */
+  const people: Person[] = [];
   const stops: Array<() => Promise<void>> = [];
   let lastActivityId = Date.now();
   const posted: Array<{ conversationId: string; serviceUrl: string; text: string }> = [];
@@ -72,16 +75,23 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
     releaseFollowersIn: vi.fn(async () => undefined),
   };
 
-  const person = (dmConversationId: string) => {
+  const person = async (dmConversationId: string) => {
     const address = `29:fake-${randomUUID()}`;
-    return runAsSystem("Teams platform fixture", () =>
+    const provisioned = await runAsSystem("Teams platform fixture", () =>
       provisionMessagingIdentity(db.prisma, {
         provider: "teams",
         address,
         dmThreadId: storedThreadId(dmConversationId),
       }),
     );
+    people.push(provisioned);
+    return provisioned;
   };
+  /** Someone of an organization who linked no bot, and their personal chat with the app. */
+  const stranger = () => ({
+    from: `29:fake-${randomUUID()}`,
+    chat: `a:fake-personal-${randomUUID()}`,
+  });
 
   const mention = {
     text: "<at>Rakazo</at> ship it?",
@@ -188,6 +198,23 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
         },
       },
       orderBy: { createdAt: "asc" },
+    });
+
+  /** What an organization's bot recorded of one person's direct messages. */
+  const directChats = (workspaceId: string, from: string) =>
+    system.externalConversation.findMany({
+      where: { provider: "teams", workspaceId, externalKey: { endsWith: from } },
+      select: {
+        externalKey: true,
+        displayName: true,
+        spaceId: true,
+        botId: true,
+        userId: true,
+        messages: {
+          select: { providerEventId: true, kind: true, replyThreadId: true, status: true },
+          orderBy: { createdAt: "asc" },
+        },
+      },
     });
 
   /** The run a room message started says `text` and ends, and its answer is delivered. */
@@ -298,7 +325,7 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
   afterAll(async () => {
     if (!db) return;
     for (const stop of stops) await stop();
-    for (const who of [owner, member, operator].filter(Boolean)) {
+    for (const who of people) {
       await system.organization.deleteMany({ where: { id: who.spaceId } });
       await system.user.deleteMany({ where: { id: who.userId } });
     }
@@ -323,6 +350,15 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
       where: { provider_workspaceId: { provider: "teams", workspaceId: organization } },
     });
     return connection.id;
+  }
+  /** As `connect`, with the administrator's choice that the bot answers direct messages. */
+  async function connectAnswering(who: Person, organization: string) {
+    const id = await connect(who, organization);
+    await system.messagingInstallation.update({
+      where: { id },
+      data: { answersDirectMessages: true },
+    });
+    return id;
   }
 
   it("keeps a linked person's direct messages with their bot before and after their organization connects", async () => {
@@ -487,5 +523,102 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
       },
     ]);
     expect(await system.externalConversation.count({ where: { workspaceId: elsewhere } })).toBe(0);
+  });
+
+  it("answers a person who linked no bot as their organization's bot, in their personal chat", async () => {
+    const organization = randomUUID();
+    const { from, chat } = stranger();
+    const post = await runtime();
+    const connection = await connectAnswering(owner, organization);
+
+    const asked = await post(directMessage(organization, from, chat));
+    const next = await post(directMessage(organization, from, chat));
+
+    expect(await directChats(organization, from)).toEqual([
+      {
+        externalKey: `${connection}:${from}`,
+        displayName: "Test Member",
+        spaceId: owner.spaceId,
+        botId: owner.botId,
+        userId: owner.userId,
+        messages: [
+          { providerEventId: asked, kind: "direct", replyThreadId: null, status: "running" },
+          { providerEventId: next, kind: "direct", replyThreadId: null, status: "running" },
+        ],
+      },
+    ]);
+    // Nobody got an account for writing.
+    expect(await system.messagingIdentity.count({ where: { address: from } })).toBe(0);
+
+    await answer(asked, "Two things.");
+
+    expect(posted).toEqual([
+      { conversationId: chat, serviceUrl: SERVICE_URL, text: "Two things." },
+    ]);
+  });
+
+  it("leaves that person unanswered while the connection is not set to answer direct messages", async () => {
+    const organization = randomUUID();
+    const { from, chat } = stranger();
+    const post = await runtime();
+    await connect(owner, organization);
+
+    await post(directMessage(organization, from, chat));
+
+    expect(await system.externalConversation.count({ where: { workspaceId: organization } })).toBe(
+      0,
+    );
+    expect(posted).toEqual([]);
+  });
+
+  it("hands a person to their own bot once they link one, keeping what the organization's bot heard", async () => {
+    const organization = randomUUID();
+    const { from, chat } = stranger();
+    const post = await runtime();
+    await connectAnswering(owner, organization);
+    // An account with a bot and no chat app linked, as the dashboard leaves one.
+    const account = await person(`a:fake-personal-${randomUUID()}`);
+    await system.messagingIdentity.deleteMany({ where: { botId: account.botId } });
+    const { code } = await runAsSystem("issue a link code", () =>
+      issueMessagingLinkCode(db.prisma, {
+        userId: account.userId,
+        spaceId: account.spaceId,
+        botId: account.botId,
+      }),
+    );
+
+    const first = await post(directMessage(organization, from, chat));
+    const linking = { ...directMessage(organization, from, chat), text: code };
+    await post(linking);
+    const second = await post(directMessage(organization, from, chat));
+
+    expect(
+      (await directChats(organization, from)).map(({ messages }) =>
+        messages.map(({ providerEventId }) => providerEventId),
+      ),
+    ).toEqual([[first]]);
+    expect(
+      await system.message.findMany({
+        where: { threadId: account.threadId, role: "user" },
+        select: { clientNonce: true },
+      }),
+    ).toEqual([{ clientNonce: `messaging:teams:${second}` }]);
+  });
+
+  it("posts no answer in a person's chat once their organization disconnects, not even one already under way", async () => {
+    const organization = randomUUID();
+    const { from, chat } = stranger();
+    const post = await runtime();
+    const connection = await connectAnswering(member, organization);
+    const asked = await post(directMessage(organization, from, chat));
+
+    await workspaces.remove(actorOf(member), connection);
+    await answer(asked, "Too late.");
+    await post(directMessage(organization, from, chat));
+
+    expect(posted).toEqual([]);
+    expect(await directChats(organization, from)).toMatchObject([
+      { messages: [{ providerEventId: asked, status: "delivered" }] },
+    ]);
   });
 });

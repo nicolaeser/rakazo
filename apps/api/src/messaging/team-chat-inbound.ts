@@ -52,3 +52,17 @@ export function createTeamChatInboundHandler(
     if (!woken) await teamChat.routeToAgent(target.externalMessageId, mapped.kind);
   };
 }
+
+/**
+ * Hands a connected workspace's bot a direct message from someone who linked no bot of their own.
+ * Its sender is anyone in the workspace, never the bot's owner, so no message routine is asked
+ * and the agent answers. A message with nothing to read ends here: it came from the personal
+ * line and is never handed back to it.
+ */
+export async function receiveWorkspaceDirect(
+  bridge: Pick<TeamChatBridge, "receive">,
+  event: MessagingInboundMessage,
+): Promise<void> {
+  const mapped = toTeamChatInbound(event);
+  if (mapped) await bridge.receive(mapped);
+}

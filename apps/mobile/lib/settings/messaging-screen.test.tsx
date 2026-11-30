@@ -36,6 +36,7 @@ type MenuAction = {
   id: string;
   title: string;
   attributes?: { disabled?: boolean };
+  state?: "on" | "off";
   subactions?: MenuAction[];
 };
 // The menu's actions show as buttons, those of a submenu flattened in.
@@ -58,6 +59,7 @@ vi.mock("@expo/ui/community/menu", () => ({
             key={action.id}
             type="button"
             disabled={action.attributes?.disabled}
+            data-state={action.state}
             onClick={() => onPressAction({ nativeEvent: { event: action.id } })}
           >
             {action.title}
@@ -456,6 +458,108 @@ it("lists each connected organization with its bot, and disconnects one", async 
     { id: "org-1" },
     expect.anything(),
   );
+});
+
+const contoso = {
+  id: "org-1",
+  provider: "teams",
+  workspaceName: "Contoso",
+  botId: "bot-1",
+  botName: "Chief",
+};
+
+/** The action labeled `label` on the Teams row that names `organization`. */
+function organizationAction(organization: string, label: string) {
+  const row = [...container.querySelectorAll('[data-row="Microsoft Teams"]')].find((candidate) =>
+    candidate.textContent?.includes(organization),
+  );
+  const found = [...(row?.querySelectorAll("button") ?? [])].find(
+    (candidate) => candidate.textContent === label,
+  );
+  if (!found) throw new Error(`Missing ${label} on ${organization}`);
+  return found as HTMLButtonElement;
+}
+
+it("moves an organization to another bot and reads it again under its new id", async () => {
+  responses["bots/list"] = [
+    { id: "bot-1", name: "Chief" },
+    { id: "bot-2", name: "Lead" },
+  ];
+  responses["messaging/status"] = { enabled: true, providers: ["teams"], identities: [] };
+  responses["messaging/installations/list"] = {
+    available: false,
+    providers: [teamsApp],
+    installations: [{ ...contoso, botChangeable: true }],
+  };
+  await act(async () => root.render(<MessagingSettings />));
+  expect(organizationAction("Contoso", "Chief").disabled).toBe(true);
+  responses["messaging/installations/list"] = {
+    available: false,
+    providers: [teamsApp],
+    installations: [{ ...contoso, id: "org-2", botId: "bot-2", botName: "Lead" }],
+  };
+  await act(async () => organizationAction("Contoso", "Lead").click());
+  expect(rpc).toHaveBeenCalledWith(
+    "messaging/installations/setBot",
+    { id: "org-1", botId: "bot-2" },
+    expect.anything(),
+  );
+  expect(container.textContent).toContain("Contoso, Lead");
+});
+
+it("turns on an organization's bot answering unlinked DMs from its menu", async () => {
+  responses["messaging/status"] = { enabled: true, providers: ["teams"], identities: [] };
+  responses["messaging/installations/list"] = {
+    available: false,
+    providers: [teamsApp],
+    installations: [{ ...contoso, answersDirectMessages: false }],
+  };
+  await act(async () => root.render(<MessagingSettings />));
+  const item = organizationAction("Contoso", "Answer unlinked DMs");
+  expect(item.dataset.state).toBe("off");
+  await act(async () => item.click());
+  expect(rpc).toHaveBeenCalledWith(
+    "messaging/installations/setDirectMessages",
+    { id: "org-1", enabled: true },
+    expect.anything(),
+  );
+});
+
+it("keeps a Slack workspace's menu as it was beside an organization with the new choices", async () => {
+  responses["bots/list"] = [
+    { id: "bot-1", name: "Chief" },
+    { id: "bot-2", name: "Lead" },
+  ];
+  responses["messaging/status"] = { enabled: true, providers: ["slack", "teams"], identities: [] };
+  responses["messaging/installations/list"] = {
+    available: true,
+    providers: [
+      { ...slackApp, canConnect: true },
+      { ...teamsApp, canConnect: true },
+    ],
+    installations: [
+      { id: "install-1", provider: "slack", workspaceName: "Acme", botId: "bot-1" },
+      { ...contoso, botChangeable: true, answersDirectMessages: false },
+    ],
+  };
+  await act(async () => root.render(<MessagingSettings />));
+  expect(
+    [...container.querySelectorAll('[data-row="Slack"] button')].map((node) => node.textContent),
+  ).toEqual(["Link DMs", "", "Disconnect"]);
+});
+
+it("offers no way to connect an organization to a person who may not", async () => {
+  responses["messaging/status"] = { enabled: true, providers: ["teams"], identities: [] };
+  responses["messaging/installations/list"] = {
+    available: false,
+    providers: [{ ...teamsApp, canConnect: false }],
+    installations: [contoso],
+  };
+  await act(async () => root.render(<MessagingSettings />));
+  // Their own organization and their own personal chat stay.
+  expect(organizationAction("Contoso", "Disconnect")).toBeDefined();
+  expect(button("Microsoft Teams", "Link DMs")).toBeDefined();
+  expect(container.textContent).not.toContain("Add Microsoft Teams organization");
 });
 
 it("starts each app's workspace connection from that app's own rows", async () => {

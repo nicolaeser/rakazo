@@ -97,6 +97,11 @@ export interface MessagingInboundDeps {
    * Off by default — strangers' runs would bill the deployment model key.
    */
   openSignup: boolean;
+  /**
+   * Offered a direct message whose sender linked no bot and sent no link code, before open
+   * signup: a connected workspace's bot may answer its people. True when it took the message.
+   */
+  answerUnlinked?: (event: MessagingInboundMessage) => Promise<boolean>;
   acknowledge?: MessagingReceipts["acknowledge"];
   storeAttachment?: InboundAttachmentStore;
   /**
@@ -419,9 +424,11 @@ async function prepareDirectEvent(
     if (await tryRedeemLinkCode(deps, event)) return null;
   } else {
     // Unlinked senders: a valid link code binds this address to its issuer's
-    // account and bot; otherwise the line is silent unless the deployment
-    // explicitly runs as an open Poke-style signup line.
+    // account and bot; otherwise their workspace's bot answers where its connection
+    // says so, and else the line is silent unless the deployment explicitly runs as
+    // an open Poke-style signup line.
     if (await tryRedeemLinkCode(deps, event)) return null;
+    if (await deps.answerUnlinked?.(event)) return null;
     if (!deps.openSignup || event.installationSpaceId) return null;
     // Media-only delivery is for linked identities; retain text-based signup.
     if (!text) return null;

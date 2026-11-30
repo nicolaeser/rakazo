@@ -26,7 +26,7 @@ import { createMessagingInboundHandler } from "./messaging-inbound.js";
 import { createMessagingReceipts } from "./messaging-receipts.js";
 import { mountMessagingWebhookRoutes } from "./messaging-webhook.js";
 import { TeamChatBridge } from "./team-chat-bridge.js";
-import { createTeamChatInboundHandler } from "./team-chat-inbound.js";
+import { createTeamChatInboundHandler, receiveWorkspaceDirect } from "./team-chat-inbound.js";
 import { prefersTeamChatSurface } from "./team-chat-startup.js";
 
 /**
@@ -81,6 +81,7 @@ export async function startMessagingRuntime({
     sandbox,
     provision: (request) => provisionMessagingIdentity(prisma, request),
     openSignup: env.messagingOpenSignup,
+    answerUnlinked: (event) => answerUnlinked(event),
     acknowledge: receipts.acknowledge,
     storeAttachment: stores.direct,
     transcribe: ({ spaceId, userId, audio, mimeType, signal }) =>
@@ -153,6 +154,20 @@ export async function startMessagingRuntime({
       bridges.set(key, bridge);
     }
     return bridge;
+  };
+  /** A connected workspace's bot answers its people who linked no bot of their own. */
+  const answerUnlinked = async (event: MessagingInboundMessage): Promise<boolean> => {
+    const routed = await messagingInstallations?.routeDirect(event);
+    if (!routed?.installationBotId || !routed.installationId || !routed.workspaceId) return false;
+    await receiveWorkspaceDirect(
+      bridgeFor(routed.provider, routed.installationBotId, {
+        id: routed.installationId,
+        workspaceId: routed.workspaceId,
+        checked: true,
+      }),
+      routed,
+    );
+    return true;
   };
   const handleInbound = async (received: MessagingInboundEvent) => {
     if (received.type !== "message") {

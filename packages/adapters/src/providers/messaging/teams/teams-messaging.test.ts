@@ -185,7 +185,7 @@ describe("Teams messaging", () => {
     }
   });
 
-  it("delivers a personal message as it did before rooms, with no room fields", async () => {
+  it("delivers a personal message as it did before rooms, naming its organization and no room", async () => {
     expect(await receive(personal)).toStrictEqual([
       {
         type: "message",
@@ -199,6 +199,7 @@ describe("Teams messaging", () => {
         participants: [],
         content: "hello",
         mediaUrl: null,
+        workspaceId: TENANT.toLowerCase(),
       },
     ]);
   });

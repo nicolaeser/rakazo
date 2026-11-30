@@ -1,10 +1,16 @@
-import type { MessagingSurface, SecretStore } from "@rakazo/adapter-kit";
+import type {
+  MessagingSurface,
+  MessagingWorkspaceAuthorizer,
+  SecretStore,
+} from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
+import { getLogger } from "@rakazo/logging";
 import { DiscordWorkspaceAuthorizer } from "../providers/messaging/discord/discord-workspace-authorizer.js";
 import { SlackInstallProvider } from "../providers/messaging/slack/slack-install-provider.js";
 import { TeamsWorkspaceAuthorizer } from "../providers/messaging/teams/teams-workspace-authorizer.js";
 import type { SecretCleanupDeps } from "../secrets/secret-cleanup.js";
 import { InstalledMessagingSurface } from "./installed-messaging-surface.js";
+import type { ServerAdminLookup } from "./messaging-installations.js";
 import { MessagingInstallations } from "./messaging-installations.js";
 import type { MessagingEnvironmentValues } from "./messaging-platforms.js";
 import type { MessagingWorkspaceProvider } from "./messaging-workspaces.js";
@@ -89,9 +95,17 @@ function discordConnections(
   });
 }
 
+/** The deployment's server admins, given by the process where people connect workspaces. */
+export type ServerAdmins = {
+  /** Whether the operator named any. */
+  named: boolean;
+  includes: ServerAdminLookup;
+};
+
 /**
  * The messaging surface with every chat app whose workspaces people connect, and those
- * connections. `fallback` is the deployment's own surface.
+ * connections. `fallback` is the deployment's own surface. Without `serverAdmins` nobody is a
+ * server admin, as in a process where nobody connects a workspace.
  */
 export function installedMessaging(
   prisma: PrismaClient,
@@ -99,6 +113,7 @@ export function installedMessaging(
   config: WorkspaceMessagingConfig,
   fallback: MessagingSurface | undefined,
   cleanupJobs: SecretCleanupDeps["jobs"],
+  serverAdmins?: ServerAdmins,
 ): { messaging: MessagingSurface | undefined; installations: MessagingWorkspaces | undefined } {
   const slack = slackInstalls(config);
   const teams = teamsConnections(config);
@@ -112,14 +127,27 @@ export function installedMessaging(
   }
   // One registration serves every workspace of these, on the deployment's own surface: without
   // that surface a connection would answer nothing, so none is offered.
-  for (const authorizer of [teams, discord]) {
+  const shared: Array<MessagingWorkspaceAuthorizer | undefined> = [teams, discord];
+  for (const authorizer of shared) {
     const platform =
       authorizer && fallback?.platforms().find(({ provider }) => provider === authorizer.provider);
     if (!authorizer || !platform) continue;
-    providers.push({
-      installations: new MessagingInstallations(prisma, secrets, authorizer, cleanupJobs),
+    if (authorizer.homeWorkspaceOnly && serverAdmins && !serverAdmins.named)
+      getLogger().warn(
+        "No server admin is named, so nobody can connect the registration's own organization",
+        { provider: authorizer.provider },
+      );
+    const served = {
       sharedCredential: true,
       directWorkspaces: Boolean(platform.capabilities.directWorkspaces),
+    };
+    providers.push({
+      installations: new MessagingInstallations(prisma, secrets, authorizer, cleanupJobs, {
+        ...served,
+        homeWorkspaceId: platform.homeWorkspaceId,
+        isServerAdmin: serverAdmins?.includes,
+      }),
+      ...served,
     });
   }
   return {

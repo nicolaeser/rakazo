@@ -36,6 +36,11 @@ export class MessagingInstallRefusedError extends Error {
  */
 export interface MessagingWorkspaceAuthorizer {
   provider: string;
+  /**
+   * Its sign-in only ever returns the registration's own workspace, so who may connect anything
+   * here is known before anyone signs in.
+   */
+  homeWorkspaceOnly?: boolean;
   authorizeUrl(state: string): string;
   /**
    * `ownerId` is the workspace user who authorized the connection, when the platform names them
