@@ -1024,6 +1024,9 @@ importers:
       '@daytona/sdk':
         specifier: 0.231.0
         version: 0.231.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
+      '@discordjs/ws':
+        specifier: 1.2.3
+        version: 1.2.3
       '@e2b/desktop':
         specifier: 2.5.0
         version: 2.5.0

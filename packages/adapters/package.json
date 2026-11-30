@@ -39,6 +39,7 @@
     "@composio/core": "0.28.0",
     "@darabonba/typescript": "1.0.6",
     "@daytona/sdk": "0.231.0",
+    "@discordjs/ws": "1.2.3",
     "@e2b/desktop": "2.5.0",
     "@earendil-works/pi-agent-core": "1.6.0",
     "@earendil-works/pi-ai": "1.6.0",

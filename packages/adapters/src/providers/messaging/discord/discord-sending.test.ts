@@ -384,9 +384,8 @@ describe("the Discord mount", () => {
       }),
     });
 
-    const response = await surface.handleWebhook("discord", forwarded);
-
-    expect(response?.status).toBe(404);
+    // No handler at all: the route answers "unknown provider" without reading the request.
+    expect(surface.handleWebhook("discord", forwarded)).toBeNull();
     expect(delivered).not.toHaveBeenCalled();
     expect(requests).toEqual([]);
   });

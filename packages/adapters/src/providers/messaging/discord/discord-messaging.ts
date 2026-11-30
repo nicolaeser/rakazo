@@ -5,18 +5,26 @@ import type {
   DiscordAdapterConfig,
   DiscordFormatConverter,
 } from "@chat-adapter/discord";
-import type { MessagingOutbound } from "@rakazo/adapter-kit";
+import type { MessagingInboundMessage, MessagingOutbound } from "@rakazo/adapter-kit";
 import { getLogger } from "@rakazo/logging";
 import type { Adapter, Content } from "chat";
 import { text, toPlainText, walkAst } from "chat";
 import type { MessagingPlatform } from "../../../messaging/chat-sdk-surface.js";
+import { boundInboundMarkdown } from "../../../messaging/chat-sdk-surface.js";
 import { lazyChatAdapter } from "../../../messaging/lazy-chat-adapter.js";
 import { splitMarkdown } from "../../../messaging/markdown-split.js";
-import { defineMessagingPlatform } from "../../../messaging/messaging-platform-descriptor.js";
+import {
+  asRecord,
+  defineMessagingPlatform,
+  stringField,
+} from "../../../messaging/messaging-platform-descriptor.js";
 import { quietChatLogger } from "../../../messaging/quiet-chat-logger.js";
 import type { DiscordRequest } from "./discord-api.js";
 import { DISCORD_API_URL, DiscordApiError, discordApi } from "./discord-api.js";
-import { discordReplyThread } from "./discord-thread-id.js";
+import { discordListener, discordListenerNotes, displayName } from "./discord-gateway.js";
+import type { OpenDiscordGateway } from "./discord-gateway-socket.js";
+import { discordGatewaySocket } from "./discord-gateway-socket.js";
+import { discordReplyThread, discordThread } from "./discord-thread-id.js";
 
 /**
  * One bot serves every conversation. A direct message is linked to one person's bot; a server
@@ -38,15 +46,23 @@ export interface DiscordBot {
   applicationId: string;
 }
 
-/** The mount for one bot. `fetcher` replaces only the calls to Discord's API, for tests. */
-export function mountDiscord(bot: DiscordBot, fetcher?: typeof fetch): MessagingPlatform {
+/**
+ * The mount for one bot. For tests, `fetcher` replaces only the calls to Discord's API and
+ * `gateway` only the socket its events arrive over.
+ */
+export function mountDiscord(
+  bot: DiscordBot,
+  fetcher?: typeof fetch,
+  gateway?: OpenDiscordGateway,
+): MessagingPlatform {
   const request = discordApi(bot.botToken, fetcher);
   const adapter = lazyChatAdapter("discord", async () => {
     const { createDiscordAdapter } = await import("@chat-adapter/discord");
     const loaded = createDiscordAdapter(discordAdapterConfig(bot));
+    boundInboundMarkdown(loaded);
     sendThroughApi(loaded, request);
     renderReplies(loaded);
-    refuseWebhooks(loaded);
+    receiveFromListener(loaded);
     return loaded;
   });
   return {
@@ -60,7 +76,14 @@ export function mountDiscord(bot: DiscordBot, fetcher?: typeof fetch): Messaging
       files: true,
     },
     adapter,
+    listen: discordListener({
+      applicationId: bot.applicationId,
+      request,
+      open: gateway ?? discordGatewaySocket(bot.botToken, request),
+    }),
     replyThread: discordReplyThread,
+    enrichTeamRoom: enrichDiscordRoom,
+    channelName: (raw) => discordListenerNotes(raw)?.roomName ?? null,
     postOnce: (threadId, message, idempotencyKey) =>
       sendOnce.run(nonce(idempotencyKey), () => adapter.postMessage(threadId, message)),
     isPermanentSendError: (error) =>
@@ -83,7 +106,7 @@ export function discordAdapterConfig({
     mentionRoleIds: [],
     respondToChannelIds: [],
     // The SDK refuses to start without a way to check requests to its HTTP interactions endpoint.
-    // Nothing is received there (see `refuseWebhooks`), so the check it gets passes no request.
+    // Nothing is received there (see `receiveFromListener`), so the check it gets passes no request.
     webhookVerifier: () => false,
     // It logs the start of every message at info.
     logger: quietChatLogger("discord"),
@@ -257,13 +280,61 @@ function discordText(markdown: string, render: () => string): string {
   return markdown;
 }
 
+interface ForwardedEvents {
+  handleForwardedGatewayEvent(
+    event: { type: string; timestamp: number; data: unknown },
+    options?: unknown,
+  ): Promise<Response>;
+}
+
 /**
- * Messages arrive over a socket and nothing over HTTP. The SDK's handler would still take an
- * event its own listener forwards, admitted by comparing a header with the bot token, so it is
- * replaced whole and the public webhook route has nothing to answer with.
+ * Messages arrive over the socket the listener holds, and the adapter's handler takes exactly
+ * what the listener hands it: one message someone wrote, read by the SDK's own code for an
+ * event its Gateway listener forwards. The SDK's handler is replaced whole, so its HTTP
+ * interactions endpoint and its check of a forwarded event, a header compared with the bot
+ * token, are gone with it. Nothing else can call this one: the surface gives a platform that
+ * listens no public webhook route.
+ *
+ * The SDK starts a thread on every message that mentions the bot outside one. A reply belongs
+ * where the message is, so it starts none, and the message keeps its channel's thread id.
  */
-function refuseWebhooks(adapter: DiscordAdapter): void {
+function receiveFromListener(adapter: DiscordAdapter): void {
+  const { handleForwardedGatewayEvent } = adapter as unknown as ForwardedEvents;
   Object.assign(adapter, {
-    handleWebhook: async () => new Response("Not found", { status: 404 }),
-  } satisfies Pick<Adapter, "handleWebhook">);
+    handleWebhook: async (request, options) =>
+      handleForwardedGatewayEvent.call(
+        adapter,
+        { type: "GATEWAY_MESSAGE_CREATE", timestamp: Date.now(), data: await request.json() },
+        options,
+      ),
+    createDiscordThread: async () => ({}),
+  } satisfies Pick<Adapter, "handleWebhook"> & { createDiscordThread: () => Promise<object> });
+}
+
+/**
+ * Room fields the Chat SDK message does not carry, from the thread id, so a message read back as
+ * history gets the same as one that arrived. A server is the workspace and a channel the room. A
+ * thread is a reply thread of the channel it is in, so the message is filed under the channel
+ * and an answer names the thread to go to. A direct message is not a room and gets none.
+ */
+function enrichDiscordRoom(
+  raw: unknown,
+  base: MessagingInboundMessage,
+): Partial<MessagingInboundMessage> {
+  const room = base.isDirect ? null : discordThread(base.threadId);
+  if (!room?.guildId) return {};
+  const message = asRecord(raw) ?? {};
+  const author = asRecord(message.author) ?? {};
+  // What Discord says was mentioned decides, not a name typed after an `@` in the text.
+  const mentionsBot = discordListenerNotes(raw)?.mentionsBot ?? base.mentionsBot === true;
+  return {
+    threadId: `discord:${room.guildId}:${room.channelId}`,
+    workspaceId: room.guildId,
+    conversationKey: room.channelId,
+    replyThreadId: room.threadId,
+    kind: mentionsBot ? "mention" : "ambient",
+    mentionsBot,
+    fromLabel: displayName(author, message.member) || base.fromLabel,
+    ...(author.bot === true || stringField(message, "webhook_id") ? { senderIsBot: true } : {}),
+  };
 }
