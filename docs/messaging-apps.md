@@ -1,8 +1,7 @@
 # Chat apps
 
 Message your bots from Microsoft Teams, Slack, Discord, Telegram, WhatsApp, iMessage, SMS, or
-Feishu/Lark.
-Replies return to the same chat app.
+Feishu/Lark. Replies return to the same chat app.
 
 **Settings → Messaging** shows the chat apps configured on your server. Self-hosted operators
 set them up using the [messaging setup guide](./self-host-integrations.md#messaging-apps).
@@ -92,10 +91,10 @@ A [routine](./routines.md) can also start from a **Slack message**.
 
 ## Discord
 
-Your operator sets up one Discord bot for everyone. Discord delivers direct messages between you
-and the bot only while you share a server with it, so you need to be in a server the bot is in.
+Your operator sets up one Discord bot for everyone.
 
-To message your bot directly, open a direct message with the Discord bot. In
+To message your bot directly, open a direct message with the Discord bot from a server it is in:
+Discord delivers direct messages between you and a bot only while you share a server. In
 **Settings → Messaging**, choose **Link DMs** next to Discord. Where servers cannot be connected,
 the button reads **Connect**. With more than one bot, pick the bot it should talk to. Send the code
 to the Discord bot in that direct message within 10 minutes. Until you link it, the direct message

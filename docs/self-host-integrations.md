@@ -590,9 +590,9 @@ secret; no second application is needed.
    `<API_URL>/api/v1/messaging/install/discord/callback` with your public API origin, such as
    `https://rakazo.example.com/api/v1/messaging/install/discord/callback`, and save. Copy the
    **Client Secret** into `DISCORD_CLIENT_SECRET`; choose **Reset Secret** if none is shown.
-2. On the **Bot** page, turn on **Requires OAuth2 Code Grant**. Discord then adds the bot to a
-   server only through a full sign-in like Rakazo's, so a plain invite link cannot add it to a
-   server nobody connected
+2. On the **Bot** page, turn on **Requires OAuth2 Code Grant**. Rakazo needs it: anyone adding the
+   bot then goes through a full sign-in, whose answer names the server, and a plain invite link can
+   no longer add the bot to a server nobody connected
    ([advanced bot authorization](https://docs.discord.com/developers/topics/oauth2#advanced-bot-authorization)).
 3. On the same page, leave **Public Bot** on so that people other than the application's owner can
    connect their servers. With it off, only the owner can add the bot
