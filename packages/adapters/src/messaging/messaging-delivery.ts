@@ -1246,6 +1246,7 @@ export class MessagingDelivery {
       threadId: resolveMessagingThreadId(
         message.externalConversation.conversationId,
         message.replyThreadId,
+        this.deps.messaging.platforms(),
       ),
     };
     const reply =
@@ -1323,6 +1324,7 @@ export class MessagingDelivery {
       threadId: resolveMessagingThreadId(
         origin.externalConversation.conversationId,
         origin.replyThreadId,
+        this.deps.messaging.platforms(),
       ),
     };
     const recorded = await this.deps.prisma.$transaction(async (tx) => {
