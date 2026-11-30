@@ -277,7 +277,9 @@ export function createRunRuntime(
     pageRevisionRuntime: AgentRuntime;
     messaging?: MessagingSurface;
     /** The workspaces people connected: whether one still stands, and which chat apps connect one. */
-    messagingWorkspaces?: Pick<MessagingWorkspaces, "isActive" | "connectable"> | undefined;
+    messagingWorkspaces?:
+      | Pick<MessagingWorkspaces, "isActive" | "connectable" | "answersRoom">
+      | undefined;
     /** Answers the lifecycle-mail job where account mail is configured. */
     meetingCalendarSync?: (job: BackgroundJobPayloads["meeting.calendar-sync"]) => Promise<void>;
     meetingWork?: (job: BackgroundJobPayloads["meeting.work"]) => Promise<unknown>;
@@ -302,6 +304,9 @@ export function createRunRuntime(
         jobs: deps.jobs,
         artifacts: deps.artifacts,
         webOrigin: env.webOrigin,
+        answersRoom: messagingWorkspaces
+          ? (room) => messagingWorkspaces.answersRoom(room)
+          : undefined,
       })
     : undefined;
   const teamChat = messaging

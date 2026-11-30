@@ -37,6 +37,8 @@ type Person = Awaited<ReturnType<typeof provisionMessagingIdentity>>;
 describe.skipIf(!enabled)("rooms of a connected organization (PostgreSQL)", () => {
   /** Of this run only: other suites share the database. */
   const tenant = randomUUID();
+  /** The organization the deployment's own registration belongs to. */
+  const home = randomUUID();
   const team = `T-${randomUUID()}`;
   let db: ReturnType<typeof createDb>;
   let system: PrismaClient;
@@ -122,6 +124,7 @@ describe.skipIf(!enabled)("rooms of a connected organization (PostgreSQL)", () =
         {
           provider: "teams",
           capabilities: { direct: true, groups: true, receipt: null, teamRoomsOnly: true },
+          homeWorkspaceId: home,
         },
         { provider: "slack", capabilities: { direct: true, groups: true, receipt: null } },
       ],
@@ -299,15 +302,13 @@ describe.skipIf(!enabled)("rooms of a connected organization (PostgreSQL)", () =
     expect(await personalGroups(event.threadId)).toBe(0);
   });
 
-  it("gives an unconnected organization's room to the deployment's team-chat bot when it has one", async () => {
+  it("gives the deployment's team-chat bot its own organization's rooms, and a connected one still its connection's", async () => {
     const deliver = await runtime(outsider.botId);
-    const elsewhere = randomUUID();
 
-    await deliver(room({ workspaceId: elsewhere }));
-    // A connected organization still answers as its own connection's bot.
+    await deliver(room({ workspaceId: home }));
     await deliver(room());
 
-    expect(await conversations(elsewhere)).toMatchObject([
+    expect(await conversations(home)).toMatchObject([
       { provider: "teams", externalKey: "19:fake-room@thread.tacv2", botId: outsider.botId },
     ]);
     expect((await conversations(tenant)).map(({ botId }) => botId)).toEqual([owner.botId]);

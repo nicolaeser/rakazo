@@ -67,8 +67,15 @@ server [receives email](./self-host-inbound-email.md).
 
 Runs when the bot receives a message in Slack. Needs [Slack connected](./messaging-apps.md).
 
+### Teams message
+
+Runs when the bot receives a message in Microsoft Teams. Needs
+[Teams linked or connected](./messaging-apps.md#microsoft-teams), and is offered only when your
+server has Teams set up. A routine starts from one chat app: remove its message trigger to pick
+the other.
+
 > [!NOTE]
-> A routine run started by a webhook, an email or a Slack message follows your
+> A routine run started by a webhook, an email or a Slack or Teams message follows your
 > [approval](./approvals.md) mode and Always allow list. Since outside text could steer it, tools
 > that change something are checked even if they never ask in your own chats. Nobody may be
 > watching, so an approval card it posts expires after 30 minutes by default and the action isn't done.
@@ -90,5 +97,5 @@ waiting for your input, answer in the chat where the question appeared to contin
 The mobile app lists a bot's routines from its profile. Tap **+** to create one. Tapping a routine
 shows its instruction, schedule, next run and run history, with a switch to pause it and a button to
 test it; **Edit routine** changes its name, instruction and schedules, or deletes it. Webhook, Git event, Slack
-message and change triggers, and a routine's own model, are set up in chat or the web or desktop
-app; mobile shows them and keeps them as they are.
+or Teams message and change triggers, and a routine's own model, are set up in chat or the web or
+desktop app; mobile shows them and keeps them as they are.

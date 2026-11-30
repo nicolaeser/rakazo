@@ -22,7 +22,7 @@ vi.mock("@chat-adapter/teams", async (original) => {
   };
 });
 
-import { encodeThreadId, TeamsAdapter } from "@chat-adapter/teams";
+import { encodeThreadId, TeamsFormatConverter } from "@chat-adapter/teams";
 import type { MessagingPlatform } from "../../../messaging/chat-sdk-surface.js";
 import {
   ChatSdkMessagingSurface,
@@ -152,6 +152,19 @@ describe("sending to Teams", () => {
     expect(Buffer.byteLength(posted, "utf16le")).toBeLessThanOrEqual(28_000);
   });
 
+  it("posts a part as it was written when the adapter would render it larger than Teams accepts", async () => {
+    // The adapter indents every line of a nested list item by the item's depth: eleven times
+    // this part's length, and more the deeper the item.
+    const list = `${"- ".repeat(10)}a\n${"b\n".repeat(2_980)}`;
+
+    const parts = splitOutboundBody(platform.outbound, list);
+    await surface.sendToThread({ threadId: personalThread(), body: parts[0]! }, context);
+
+    expect(parts).toEqual([list]);
+    expect(requests.map(({ activity }) => activity.text)).toEqual([list]);
+    expect(Buffer.byteLength(list, "utf16le")).toBeLessThanOrEqual(28_000);
+  });
+
   it("posts a Markdown image as a link, which the adapter would otherwise leave out", async () => {
     await surface.sendToThread(
       { threadId: personalThread(), body: "See ![the chart](https://example.com/chart.png)." },
@@ -163,9 +176,9 @@ describe("sending to Teams", () => {
 
   it("sends a reply as the text it was written as when its Markdown is nested too deep to render", async () => {
     // How deep that is depends on the stack at hand, so the adapter's renderer is made to overflow.
-    vi.spyOn(TeamsAdapter.prototype, "postMessage").mockRejectedValueOnce(
-      new RangeError("Maximum call stack size exceeded"),
-    );
+    vi.spyOn(TeamsFormatConverter.prototype, "fromAst").mockImplementationOnce(() => {
+      throw new RangeError("Maximum call stack size exceeded");
+    });
 
     await surface.sendToThread({ threadId: personalThread(), body: "- - - **a**" }, context);
 

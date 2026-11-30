@@ -39,6 +39,14 @@ describe("team chat startup helpers", () => {
     expect(prefersTeamChatSurface(message({ isDirect: false }), undefined)).toBe(false);
   });
 
+  it("keeps TeamChat to the home workspace of a platform that also receives other workspaces", () => {
+    const room = (workspaceId?: string) =>
+      message({ isDirect: false, provider: "teams", workspaceId });
+    expect(prefersTeamChatSurface(room("home"), "bot-1", "home")).toBe(true);
+    expect(prefersTeamChatSurface(room("elsewhere"), "bot-1", "home")).toBe(false);
+    expect(prefersTeamChatSurface(room(), "bot-1", "home")).toBe(false);
+  });
+
   it("settles once the task ends, whether it succeeds or fails", async () => {
     await expect(settleWithTimeout(undefined, 1_000)).resolves.toBe("done");
     await expect(settleWithTimeout(Promise.resolve(), 1_000)).resolves.toBe("done");
