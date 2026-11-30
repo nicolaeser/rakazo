@@ -280,7 +280,7 @@ it("disconnects installations and deletes their secret references before destroy
   f.prisma.messagingInstallation.findMany.mockResolvedValueOnce([f.getInstallation()] as never);
   await f.manager.removeForBot({ id: "bot-a", spaceId: actor.spaceId, userId: actor.userId });
   expect(f.prisma.messagingInstallation.findMany).toHaveBeenCalledWith({
-    where: { botId: "bot-a", spaceId: actor.spaceId, userId: actor.userId },
+    where: { provider: "slack", botId: "bot-a", spaceId: actor.spaceId, userId: actor.userId },
   });
   expect(f.secrets.delete).toHaveBeenCalledWith("remote-reference", stored("install-a"));
 });

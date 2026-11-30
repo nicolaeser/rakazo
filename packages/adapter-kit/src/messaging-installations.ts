@@ -30,13 +30,17 @@ export class MessagingInstallRefusedError extends Error {
   }
 }
 
-/** Vendor OAuth and credential translation stay in adapters. */
-export interface MessagingInstallProvider extends MessagingPlatformDescriptor {
+/**
+ * Proves who may connect a workspace and names it. Vendor sign-in and credential translation stay
+ * in adapters.
+ */
+export interface MessagingWorkspaceAuthorizer {
+  provider: string;
   authorizeUrl(state: string): string;
   /**
-   * `ownerId` is the workspace user who authorized the install, when the platform says. Throws
-   * `MessagingInstallRefusedError` when the platform refuses the code for a reason the person can
-   * act on.
+   * `ownerId` is the workspace user who authorized the connection, when the platform names them
+   * as room messages do. Throws `MessagingInstallRefusedError` when the platform refuses the code
+   * for a reason the person can act on.
    */
   exchange(code: string): Promise<{
     workspaceId: string;
@@ -44,6 +48,12 @@ export interface MessagingInstallProvider extends MessagingPlatformDescriptor {
     credential: string;
     ownerId?: string;
   }>;
+}
+
+/** A platform each workspace installs with a credential of its own, served on its own surface. */
+export interface MessagingInstallProvider
+  extends MessagingWorkspaceAuthorizer,
+    MessagingPlatformDescriptor {
   parseWebhook(
     request: Request,
   ): Promise<{ request: Request; workspaceId?: string; challenge?: string; uninstalled?: boolean }>;
