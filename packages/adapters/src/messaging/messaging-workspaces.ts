@@ -131,6 +131,27 @@ export class MessagingWorkspaces {
   }
 
   /**
+   * A direct message from someone who linked no bot of their own, addressed to the bot their
+   * workspace's connection answers such people with. Each person has one conversation with it,
+   * filed under the connection as its rooms are, so it ends with the connection as they do. Null
+   * when the workspace has no connection set to answer them.
+   */
+  async routeDirect(event: MessagingInboundMessage): Promise<MessagingInboundMessage | null> {
+    if (!event.isDirect || !event.workspaceId || event.installationBotId) return null;
+    const served = this.find(event.provider);
+    if (!served?.sharedCredential || !served.directWorkspaces) return null;
+    const connection = await served.installations.activeWorkspace(event.workspaceId);
+    if (!connection?.answersDirectMessages) return null;
+    return {
+      ...event,
+      installationId: connection.id,
+      installationSpaceId: connection.spaceId,
+      installationBotId: connection.botId,
+      conversationKey: installationRoomKey(connection.id, event.from),
+    };
+  }
+
+  /**
    * Whether a room still has the connection it is filed under. Asked before an answer goes to a
    * room on the deployment's own registration, where nothing else stops one once the connection
    * is gone. A workspace with a credential of its own is refused by its own surface instead.

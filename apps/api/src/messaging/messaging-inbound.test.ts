@@ -4254,6 +4254,26 @@ describe("createMessagingInboundHandler linking", () => {
     expect(deps.outboundRows).toHaveLength(0);
   });
 
+  it("lets a workspace's bot take an unknown sender's message ahead of open signup", async () => {
+    const answerUnlinked = vi.fn(async () => true);
+    const deps = createDeps({ identity: null });
+    const handle = createMessagingInboundHandler({ ...deps, answerUnlinked });
+    await handle(dmEvent);
+    expect(answerUnlinked).toHaveBeenCalledExactlyOnceWith(dmEvent);
+    expect(deps.provision).not.toHaveBeenCalled();
+    expect(deps.sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it("offers a deactivated person's message to no workspace's bot", async () => {
+    const answerUnlinked = vi.fn(async () => true);
+    const deps = createDeps();
+    deps.prisma.user.findUnique = vi.fn(async () => ({ deactivatedAt: new Date() })) as never;
+    const handle = createMessagingInboundHandler({ ...deps, answerUnlinked });
+    await handle(dmEvent);
+    expect(answerUnlinked).not.toHaveBeenCalled();
+    expect(deps.sendUserMessage).not.toHaveBeenCalled();
+  });
+
   it("links an unknown sender via a valid code and confirms", async () => {
     const deps = createDeps({ identity: null, linkCode: { ...liveCode } });
     (deps as unknown as { openSignup: boolean }).openSignup = false;

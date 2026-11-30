@@ -23,8 +23,9 @@ import {
 import { teamsReplyThread, teamsThread } from "./teams-thread-id.js";
 
 /**
- * One bot registration serves every conversation. A personal chat is linked to one person's bot;
- * a channel or group chat is a team room of the organization it belongs to.
+ * One bot registration serves every conversation. A personal chat is linked to one person's bot,
+ * or answered by the bot their organization connected; a channel or group chat is a team room of
+ * the organization it belongs to.
  */
 export const teamsMessaging = defineMessagingPlatform({
   env: {
@@ -233,20 +234,24 @@ function teamsRoomName(raw: unknown): string | null {
   );
 }
 
-/** Room fields the Chat SDK message does not carry. A personal chat is not a room and gets none. */
+/**
+ * Fields the Chat SDK message does not carry. A personal chat is not a room: it gets the
+ * organization its person wrote from and nothing else, so its thread and sender stay as linked.
+ */
 function enrichTeamsRoom(
   raw: unknown,
   base: MessagingInboundMessage,
 ): Partial<MessagingInboundMessage> {
-  if (base.isDirect) return {};
-  const { roomId, rootMessageId } = teamsThread(base.threadId);
   const tenantId =
     stringField(field(field(raw, "channelData"), "tenant"), "id") ??
     stringField(field(raw, "conversation"), "tenantId");
+  const workspace = tenantId ? { workspaceId: tenantId.toLowerCase() } : {};
+  if (base.isDirect) return workspace;
+  const { roomId, rootMessageId } = teamsThread(base.threadId);
   const senderIsBot =
     stringField(field(raw, "from"), "role")?.toLowerCase() === "bot" || base.from.startsWith("28:");
   return {
-    ...(tenantId ? { workspaceId: tenantId.toLowerCase() } : {}),
+    ...workspace,
     conversationKey: roomId,
     replyThreadId: rootMessageId,
     kind: base.mentionsBot ? "mention" : "ambient",

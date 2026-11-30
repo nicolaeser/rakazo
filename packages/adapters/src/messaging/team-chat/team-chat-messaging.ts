@@ -21,6 +21,7 @@ export function toTeamChatInbound(event: MessagingInboundMessage): TeamChatInbou
   const kind: TeamChatMessageKind = event.isDirect
     ? "direct"
     : (event.kind ?? (looksLikeMention(event.content, event.channelName) ? "mention" : "ambient"));
+  const senderLabel = event.fromLabel?.trim();
 
   return {
     eventId: event.handle,
@@ -28,7 +29,8 @@ export function toTeamChatInbound(event: MessagingInboundMessage): TeamChatInbou
     kind,
     conversationKey: event.conversationKey ?? event.threadId,
     conversationId: event.threadId,
-    conversationName: event.channelName ?? undefined,
+    // A direct conversation has no name of its own, so it takes its person's.
+    conversationName: event.channelName ?? ((event.isDirect && senderLabel) || undefined),
     participantNames: event.participantNames?.length
       ? event.participantNames
       : event.participants.length
@@ -36,7 +38,7 @@ export function toTeamChatInbound(event: MessagingInboundMessage): TeamChatInbou
         : undefined,
     replyThreadId: event.replyThreadId ?? null,
     senderId: event.from,
-    senderName: event.fromLabel?.trim() || event.from,
+    senderName: senderLabel || event.from,
     senderIsBot: event.senderIsBot,
     content,
     ...(event.attachments?.length ? { attachments: event.attachments } : {}),
