@@ -65,7 +65,8 @@ set a bot to answer its rooms.
 The person who connects an organization holds it, and anyone else who tries sees
 **Could not connect**. A server admin is the exception: connecting an organization someone else
 holds takes it over. The earlier holder's connection ends, and the organization's channels and
-group chats start again with the admin's bot.
+group chats start again with the admin's bot. Whoever holds an organization keeps it, with the
+menu below, if they later stop being the Space's owner or a server admin.
 
 The menu on the organization's row has the rest:
 
