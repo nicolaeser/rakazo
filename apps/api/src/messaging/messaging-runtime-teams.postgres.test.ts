@@ -63,6 +63,8 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
   /** Everyone given an account here, removed with their Spaces at the end. */
   const people: Person[] = [];
   const stops: Array<() => Promise<void>> = [];
+  /** The accounts the deployment names as its server admins. */
+  const admins = new Set<string>();
   let lastActivityId = Date.now();
   const posted: Array<{ conversationId: string; serviceUrl: string; text: string }> = [];
   const jobs = {
@@ -306,6 +308,7 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
       config,
       surface,
       jobs,
+      { named: true, includes: async (userId) => admins.has(userId) },
     );
     messaging = composed.messaging!;
     workspaces = composed.installations!;
@@ -619,6 +622,70 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
     expect(posted).toEqual([]);
     expect(await directChats(organization, from)).toMatchObject([
       { messages: [{ providerEventId: asked, status: "delivered" }] },
+    ]);
+  });
+
+  it("moves an organization's rooms to a server admin's bot once they take it over, and posts nothing more for the earlier holder", async () => {
+    const organization = randomUUID();
+    const channel = `19:fake-${randomUUID()}@thread.tacv2`;
+    const post = await runtime();
+    const earlier = await connect(member, organization);
+    const before = await post(channelPost(organization, channel));
+
+    admins.add(operator.userId);
+    const taken = await connect(operator, organization);
+    const after = await post(channelPost(organization, channel));
+    await answer(before, "Too late.");
+    await answer(after, "On it.");
+
+    expect(await rooms(organization, channel)).toMatchObject([
+      {
+        externalKey: `${earlier}:${channel}`,
+        botId: member.botId,
+        messages: [{ providerEventId: before }],
+      },
+      {
+        externalKey: `${taken}:${channel}`,
+        spaceId: operator.spaceId,
+        botId: operator.botId,
+        userId: operator.userId,
+        messages: [{ providerEventId: after }],
+      },
+    ]);
+    expect(posted).toEqual([
+      { conversationId: `${channel};messageid=${after}`, serviceUrl: SERVICE_URL, text: "On it." },
+    ]);
+  });
+
+  it("answers a person who linked no bot as the bot the holder changed the organization to, and no longer as the earlier one", async () => {
+    const organization = randomUUID();
+    const { from, chat } = stranger();
+    const post = await runtime();
+    const earlier = await connectAnswering(owner, organization);
+    const second = await system.bot.create({
+      data: { spaceId: owner.spaceId, userId: owner.userId, name: "Second", color: "ink" },
+    });
+    const before = await post(directMessage(organization, from, chat));
+
+    const moved = await workspaces.setBot(actorOf(owner), earlier, second.id);
+    const after = await post(directMessage(organization, from, chat));
+    await answer(before, "Too late.");
+    await answer(after, "Two things.");
+
+    expect(
+      (await directChats(organization, from)).map(({ externalKey, botId, messages }) => ({
+        externalKey,
+        botId,
+        events: messages.map(({ providerEventId }) => providerEventId),
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { externalKey: `${earlier}:${from}`, botId: owner.botId, events: [before] },
+        { externalKey: `${moved.id}:${from}`, botId: second.id, events: [after] },
+      ]),
+    );
+    expect(posted).toEqual([
+      { conversationId: chat, serviceUrl: SERVICE_URL, text: "Two things." },
     ]);
   });
 });
