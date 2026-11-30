@@ -1,9 +1,11 @@
 import type { MessagingSurface, SecretStore } from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
+import { getLogger } from "@rakazo/logging";
 import { SlackInstallProvider } from "../providers/messaging/slack/slack-install-provider.js";
 import { TeamsWorkspaceAuthorizer } from "../providers/messaging/teams/teams-workspace-authorizer.js";
 import type { SecretCleanupDeps } from "../secrets/secret-cleanup.js";
 import { InstalledMessagingSurface } from "./installed-messaging-surface.js";
+import type { ServerAdminLookup } from "./messaging-installations.js";
 import { MessagingInstallations } from "./messaging-installations.js";
 import type { MessagingEnvironmentValues } from "./messaging-platforms.js";
 import type { MessagingWorkspaceProvider } from "./messaging-workspaces.js";
@@ -70,9 +72,17 @@ function teamsConnections(config: WorkspaceMessagingConfig): TeamsWorkspaceAutho
   });
 }
 
+/** The deployment's server admins, given by the process where people connect workspaces. */
+export type ServerAdmins = {
+  /** Whether the operator named any. */
+  named: boolean;
+  includes: ServerAdminLookup;
+};
+
 /**
  * The messaging surface with every chat app whose workspaces people connect, and those
- * connections. `fallback` is the deployment's own surface.
+ * connections. `fallback` is the deployment's own surface. Without `serverAdmins` nobody is a
+ * server admin, as in a process where nobody connects a workspace.
  */
 export function installedMessaging(
   prisma: PrismaClient,
@@ -80,6 +90,7 @@ export function installedMessaging(
   config: WorkspaceMessagingConfig,
   fallback: MessagingSurface | undefined,
   cleanupJobs: SecretCleanupDeps["jobs"],
+  serverAdmins?: ServerAdmins,
 ): { messaging: MessagingSurface | undefined; installations: MessagingWorkspaces | undefined } {
   const slack = slackInstalls(config);
   const teams = teamsConnections(config);
@@ -94,12 +105,25 @@ export function installedMessaging(
   // surface a connection would answer nothing, so none is offered.
   const teamsPlatform =
     teams && fallback?.platforms().find((platform) => platform.provider === teams.provider);
-  if (teams && teamsPlatform)
-    providers.push({
-      installations: new MessagingInstallations(prisma, secrets, teams, cleanupJobs),
+  if (teams && teamsPlatform) {
+    if (teams.homeWorkspaceOnly && serverAdmins && !serverAdmins.named)
+      getLogger().warn(
+        "No server admin is named, so nobody can connect the registration's own organization",
+        { provider: teams.provider },
+      );
+    const served = {
       sharedCredential: true,
       directWorkspaces: Boolean(teamsPlatform.capabilities.directWorkspaces),
+    };
+    providers.push({
+      installations: new MessagingInstallations(prisma, secrets, teams, cleanupJobs, {
+        ...served,
+        homeWorkspaceId: teamsPlatform.homeWorkspaceId,
+        isServerAdmin: serverAdmins?.includes,
+      }),
+      ...served,
     });
+  }
   return {
     messaging,
     installations: providers.length ? new MessagingWorkspaces(prisma, providers) : undefined,

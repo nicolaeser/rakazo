@@ -7,8 +7,15 @@ import type {
 } from "@rakazo/adapter-kit";
 import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
 import type { Actor, MessagingInstallationSummary } from "@rakazo/contracts";
-import type { PrismaClient } from "@rakazo/db";
-import { IsolationError, isUniqueViolation, runAsSystem } from "@rakazo/db";
+import { ClientError } from "@rakazo/core";
+import type { Prisma, PrismaClient } from "@rakazo/db";
+import {
+  IsolationError,
+  isOwnerRole,
+  isUniqueViolation,
+  requireSpaceOwner,
+  runAsSystem,
+} from "@rakazo/db";
 import { credentialDigest } from "../secrets/credential-digest.js";
 import type { SecretCleanup, SecretCleanupDeps } from "../secrets/secret-cleanup.js";
 import {
@@ -18,6 +25,35 @@ import {
   savedSecretIn,
 } from "../secrets/secret-cleanup.js";
 import { installationSenderAddress } from "./installed-messaging-surface.js";
+
+/** Whether an account is a server admin of this deployment. */
+export type ServerAdminLookup = (userId: string) => Promise<boolean>;
+
+/** How the deployment serves one chat app's workspaces. */
+export type MessagingWorkspaceServing = {
+  /**
+   * True when the deployment's one registration serves every workspace: a connection then holds no
+   * credential of its own, only who answers the workspace's rooms, and its messages stay on the
+   * deployment's surface. Connecting one is a Space owner's act, a server admin can take one
+   * over, and its holder can move it to another bot. Otherwise each workspace installs the app
+   * with its own credential and is served on its own surface.
+   */
+  sharedCredential: boolean;
+  /**
+   * Whether its platform names the workspace a direct message came from, so a connection can be
+   * set to answer the people in its workspace who linked no bot of their own.
+   */
+  directWorkspaces: boolean;
+};
+
+type MessagingRegistration = MessagingWorkspaceServing & {
+  /** The registration's own workspace, which only a server admin connects. */
+  homeWorkspaceId?: string | undefined;
+  /** Absent where nobody is a server admin: a process that connects no workspaces. */
+  isServerAdmin?: ServerAdminLookup | undefined;
+};
+
+const CHANGED = "Workspace connection changed; try again";
 
 /**
  * One chat app's connected workspaces. OAuth state is short-lived, single-use and tied to a user,
@@ -29,14 +65,43 @@ export class MessagingInstallations implements MessagingInstallationStore {
     private readonly secrets: SecretStore,
     readonly provider: MessagingWorkspaceAuthorizer,
     private readonly cleanupJobs: SecretCleanupDeps["jobs"],
+    private readonly served: MessagingRegistration = {
+      sharedCredential: false,
+      directWorkspaces: false,
+    },
   ) {}
 
   private get cleanup(): SecretCleanupDeps {
     return { prisma: this.prisma, secrets: this.secrets, jobs: this.cleanupJobs };
   }
 
+  private async isServerAdmin(userId: string): Promise<boolean> {
+    return (await this.served.isServerAdmin?.(userId)) ?? false;
+  }
+
+  /** Whether this person may connect a workspace of this chat app from their open Space. */
+  async canConnect(actor: Actor): Promise<boolean> {
+    if (!this.served.sharedCredential) return true;
+    const member = await runAsSystem("check who may connect a messaging workspace", () =>
+      this.prisma.spaceMember.findUnique({
+        where: { spaceId_userId: { spaceId: actor.spaceId, userId: actor.userId } },
+        select: { role: true },
+      }),
+    );
+    if (!member || !isOwnerRole(member.role)) return false;
+    return !this.provider.homeWorkspaceOnly || this.isServerAdmin(actor.userId);
+  }
+
   /** Without a chosen bot, the workspace answers as the user's first bot in the current space. */
   async start(actor: Actor, botId?: string): Promise<string> {
+    if (this.served.sharedCredential) {
+      await runAsSystem("check who may connect a messaging workspace", () =>
+        requireSpaceOwner(this.prisma, actor),
+      );
+      // The workspace is only known once sign-in completes, unless it can only be this one.
+      if (this.provider.homeWorkspaceOnly && !(await this.isServerAdmin(actor.userId)))
+        throw new ClientError("FORBIDDEN", "Only a server admin can connect this workspace");
+    }
     const bot = botId
       ? await this.prisma.bot.findFirst({
           where: { id: botId, spaceId: actor.spaceId, userId: actor.userId, archivedAt: null },
@@ -106,24 +171,37 @@ export class MessagingInstallations implements MessagingInstallationStore {
       });
       if (!bot || !member)
         throw new MessagingInstallRefusedError("Installation owner is no longer available");
+      const shared = this.served.sharedCredential;
+      if (shared && !isOwnerRole(member.role))
+        throw new MessagingInstallRefusedError("Only the space owner can connect this workspace");
       const external = await this.provider.exchange(code);
       const where = {
         provider_workspaceId: { provider: session.provider, workspaceId: external.workspaceId },
       };
       const existing = await this.prisma.messagingInstallation.findUnique({ where });
-      if (
+      const heldElsewhere =
         existing &&
         (existing.spaceId !== session.spaceId ||
           existing.userId !== session.userId ||
-          existing.botId !== session.botId)
-      ) {
-        throw new MessagingInstallRefusedError("Workspace is already connected");
+          existing.botId !== session.botId);
+      const home =
+        shared &&
+        (this.provider.homeWorkspaceOnly || external.workspaceId === this.served.homeWorkspaceId);
+      if (heldElsewhere || home) {
+        const admin = shared && (await this.isServerAdmin(session.userId));
+        if (heldElsewhere && !admin)
+          throw new MessagingInstallRefusedError("Workspace is already connected");
+        if (!admin)
+          throw new MessagingInstallRefusedError("Only a server admin can connect this workspace");
       }
-      const id = existing?.id ?? randomBytes(16).toString("hex");
+      // A server admin takes over a workspace someone else holds: that connection ends, and the
+      // workspace's rooms start again under a new one.
+      const takenOver = heldElsewhere ? existing : undefined;
+      const kept = existing && !takenOver ? existing : undefined;
+      const id = kept?.id ?? randomBytes(16).toString("hex");
       const ownerAddress = external.ownerId
         ? installationSenderAddress(external.workspaceId, external.ownerId)
         : null;
-      const previousCiphertext = existing?.ciphertext;
       const sealed = await this.secrets.put(
         external.credential,
         {
@@ -135,13 +213,14 @@ export class MessagingInstallations implements MessagingInstallationStore {
         },
         { recordId: id },
       );
-      const replaced =
-        previousCiphertext && previousCiphertext !== sealed.ciphertext
-          ? credential(id, previousCiphertext)
+      const replaced = takenOver
+        ? credential(takenOver.id, takenOver.ciphertext)
+        : kept && kept.ciphertext !== sealed.ciphertext
+          ? credential(id, kept.ciphertext)
           : undefined;
       try {
-        if (existing) {
-          await this.prisma.$transaction(async (tx) => {
+        await this.prisma.$transaction(async (tx) => {
+          if (kept) {
             // Compare owner and previous ciphertext: disconnect/reinstall must not be undone.
             const updated = await tx.messagingInstallation.updateMany({
               where: {
@@ -149,7 +228,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
                 spaceId: session.spaceId,
                 userId: session.userId,
                 botId: session.botId,
-                ciphertext: previousCiphertext,
+                ciphertext: kept.ciphertext,
               },
               data: {
                 ciphertext: sealed.ciphertext,
@@ -157,14 +236,14 @@ export class MessagingInstallations implements MessagingInstallationStore {
                 ownerAddress,
               },
             });
-            if (updated.count !== 1)
-              throw new MessagingInstallRefusedError("Workspace connection changed; try again");
-            await savedSecretIn(this.cleanup, tx, sealed.ciphertext);
+            if (updated.count !== 1) throw new MessagingInstallRefusedError(CHANGED);
             if (replaced) await recordSecretCleanup(this.cleanup, tx, replaced);
-          });
-        } else {
-          // The unique workspace key prevents concurrent installs claiming two tenants.
-          await this.prisma.$transaction(async (tx) => {
+          } else {
+            // The earlier connection goes in the transaction that brings the new one, so a failure
+            // partway leaves the workspace connected as it was.
+            if (takenOver && !(await this.dropIn(tx, takenOver)))
+              throw new MessagingInstallRefusedError(CHANGED);
+            // The unique workspace key prevents concurrent installs claiming two tenants.
             await tx.messagingInstallation.create({
               data: {
                 id,
@@ -178,15 +257,15 @@ export class MessagingInstallations implements MessagingInstallationStore {
                 ownerAddress,
               },
             });
-            await savedSecretIn(this.cleanup, tx, sealed.ciphertext);
-          });
-        }
+          }
+          await savedSecretIn(this.cleanup, tx, sealed.ciphertext);
+        });
       } catch (error) {
         // A transport error may happen after a committed write; the cleanup spares a credential
         // the installation holds after all.
         await cleanUpUnsavedSecret(this.cleanup, credential(id, sealed.ciphertext));
         // Another space installed the same workspace first.
-        if (!existing && isUniqueViolation(error))
+        if (!kept && isUniqueViolation(error))
           throw new MessagingInstallRefusedError("Workspace is already connected");
         throw error;
       }
@@ -208,12 +287,33 @@ export class MessagingInstallations implements MessagingInstallationStore {
           provider: true,
           workspaceName: true,
           botId: true,
+          answersDirectMessages: true,
           bot: { select: { name: true } },
         },
         orderBy: { createdAt: "asc" },
       }),
     );
-    return rows.map(({ bot, ...row }) => ({ ...row, botName: bot.name }));
+    return rows.map((row) => this.summary(row));
+  }
+
+  /** A connection as its holder sees it, with the choices this chat app gives them. */
+  private summary(row: {
+    id: string;
+    provider: string;
+    workspaceName: string;
+    botId: string;
+    answersDirectMessages: boolean;
+    bot: { name: string };
+  }): MessagingInstallationSummary {
+    return {
+      id: row.id,
+      provider: row.provider,
+      workspaceName: row.workspaceName,
+      botId: row.botId,
+      botName: row.bot.name,
+      ...(this.served.sharedCredential ? { botChangeable: true } : {}),
+      ...(this.served.directWorkspaces ? { answersDirectMessages: row.answersDirectMessages } : {}),
+    };
   }
 
   /** A teammate's workspace in this space accepts the user's DM link; their own rows link directly. */
@@ -244,6 +344,97 @@ export class MessagingInstallations implements MessagingInstallationStore {
     });
   }
 
+  /**
+   * Moves a connection its holder has to another of their bots in its Space. A room belongs to the
+   * bot it was created for, so the connection takes a new id and the workspace's rooms start
+   * again under it; everything else it holds stays. Undefined when this chat app has no such
+   * connection of theirs.
+   */
+  async setBot(
+    actor: Actor,
+    id: string,
+    botId: string,
+  ): Promise<MessagingInstallationSummary | undefined> {
+    return runAsSystem("change a messaging workspace's bot", async () => {
+      const held = await this.prisma.messagingInstallation.findFirst({
+        where: { id, provider: this.provider.provider, userId: actor.userId },
+      });
+      if (!held) return undefined;
+      if (!this.served.sharedCredential)
+        throw new ClientError("BAD_REQUEST", "This connection's bot cannot be changed.");
+      const [bot, member] = await Promise.all([
+        this.prisma.bot.findFirst({
+          where: { id: botId, spaceId: held.spaceId, userId: held.userId, archivedAt: null },
+          select: { id: true, name: true },
+        }),
+        this.prisma.spaceMember.findFirst({
+          where: { spaceId: held.spaceId, userId: held.userId },
+          select: { id: true },
+        }),
+      ]);
+      if (!bot || !member) throw new ClientError("NOT_FOUND", "Bot not found");
+      if (bot.id === held.botId) return this.summary({ ...held, bot });
+      // The sealed value is bound to the record id, so it moves with it.
+      const moved = randomBytes(16).toString("hex");
+      const sealed = await this.secrets.put(
+        await this.secrets.load(held.ciphertext, held.id),
+        {
+          operationId: moved,
+          traceId: moved,
+          spaceId: held.spaceId,
+          userId: held.userId,
+          signal: AbortSignal.timeout(10_000),
+        },
+        { recordId: moved },
+      );
+      const left = credential(held.id, held.ciphertext);
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          // One write, comparing what was read: a disconnect, a takeover or a second change in
+          // between is not undone, and the workspace is never without its connection.
+          const updated = await tx.messagingInstallation.updateMany({
+            where: {
+              id: held.id,
+              spaceId: held.spaceId,
+              userId: held.userId,
+              botId: held.botId,
+              ciphertext: held.ciphertext,
+            },
+            data: { id: moved, botId: bot.id, ciphertext: sealed.ciphertext },
+          });
+          if (updated.count !== 1) throw new ClientError("CONFLICT", CHANGED);
+          await savedSecretIn(this.cleanup, tx, sealed.ciphertext);
+          await recordSecretCleanup(this.cleanup, tx, left);
+        });
+      } catch (error) {
+        await cleanUpUnsavedSecret(this.cleanup, credential(moved, sealed.ciphertext));
+        throw error;
+      }
+      await finishSecretCleanup(this.cleanup, left);
+      return this.summary({ ...held, id: moved, botId: bot.id, bot });
+    });
+  }
+
+  /**
+   * Sets whether a connection's bot answers people in the workspace who linked none of their own.
+   * False when this chat app has no such connection of this person's.
+   */
+  async setDirectMessages(actor: Actor, id: string, enabled: boolean): Promise<boolean> {
+    return runAsSystem("set a messaging workspace's direct messages", async () => {
+      const held = { id, provider: this.provider.provider, userId: actor.userId };
+      if (!this.served.directWorkspaces) {
+        if (await this.prisma.messagingInstallation.count({ where: held }))
+          throw new ClientError("BAD_REQUEST", "This connection has no such choice.");
+        return false;
+      }
+      const updated = await this.prisma.messagingInstallation.updateMany({
+        where: held,
+        data: { answersDirectMessages: enabled },
+      });
+      return updated.count === 1;
+    });
+  }
+
   async removeForBot(bot: { id: string; spaceId: string; userId: string }): Promise<void> {
     await runAsSystem("disconnect deleted bot messaging installations", async () => {
       const installations = await this.prisma.messagingInstallation.findMany({
@@ -267,34 +458,44 @@ export class MessagingInstallations implements MessagingInstallationStore {
     );
   }
 
-  private async removeOwned(installation: {
-    id: string;
-    provider: string;
-    spaceId: string;
-    userId: string;
-    ciphertext: string;
-  }) {
-    const removed = credential(installation.id, installation.ciphertext);
+  private async removeOwned(installation: OwnedInstallation) {
     await this.prisma.$transaction(async (tx) => {
-      await tx.messagingIdentity.deleteMany({
-        where: {
-          spaceId: installation.spaceId,
-          provider: installation.provider,
-          dmThreadId: { startsWith: `${installation.provider}~${installation.id}:` },
-        },
-      });
-      const result = await tx.messagingInstallation.deleteMany({
-        where: {
-          id: installation.id,
-          spaceId: installation.spaceId,
-          userId: installation.userId,
-          ciphertext: installation.ciphertext,
-        },
-      });
-      if (result.count !== 1) throw new Error("Workspace connection changed; try again");
-      await recordSecretCleanup(this.cleanup, tx, removed);
+      if (!(await this.dropIn(tx, installation))) throw new ClientError("CONFLICT", CHANGED);
     });
-    await finishSecretCleanup(this.cleanup, removed);
+    await finishSecretCleanup(this.cleanup, credential(installation.id, installation.ciphertext));
+  }
+
+  /**
+   * Ends a connection inside a transaction, with the direct messages linked through it and the
+   * backup that cleans up its sealed value. False, with nothing to commit, when the connection is
+   * no longer as it was read.
+   */
+  private async dropIn(
+    tx: Prisma.TransactionClient,
+    installation: OwnedInstallation,
+  ): Promise<boolean> {
+    await tx.messagingIdentity.deleteMany({
+      where: {
+        spaceId: installation.spaceId,
+        provider: installation.provider,
+        dmThreadId: { startsWith: `${installation.provider}~${installation.id}:` },
+      },
+    });
+    const result = await tx.messagingInstallation.deleteMany({
+      where: {
+        id: installation.id,
+        spaceId: installation.spaceId,
+        userId: installation.userId,
+        ciphertext: installation.ciphertext,
+      },
+    });
+    if (result.count !== 1) return false;
+    await recordSecretCleanup(
+      this.cleanup,
+      tx,
+      credential(installation.id, installation.ciphertext),
+    );
+    return true;
   }
 
   async isActive(id: string): Promise<boolean> {
@@ -377,6 +578,14 @@ export class MessagingInstallations implements MessagingInstallationStore {
     return bot && member ? row : null;
   }
 }
+
+type OwnedInstallation = {
+  id: string;
+  provider: string;
+  spaceId: string;
+  userId: string;
+  ciphertext: string;
+};
 
 function credential(installationId: string, ref: string): SecretCleanup {
   return { kind: "messaging_installation", recordId: installationId, ref };

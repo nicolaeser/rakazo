@@ -104,6 +104,7 @@ import { finishStalledOrganizationDeletions } from "./account/account-deletion.j
 import { mountAccountExportRoute } from "./account/account-export.js";
 import { mountAccountImportRoute } from "./account/account-import.js";
 import { mountAuditExportRoute } from "./account/audit-export.js";
+import { serverAdmins } from "./auth/admins.js";
 import { mountAuthCapabilities } from "./auth/auth-capabilities.js";
 import {
   authLibraryLogger,
@@ -351,6 +352,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         openSignup: env.messagingOpenSignup,
         // This process registers the inbound sink, so it must hold Telegram's getUpdates connection.
         pollInboundMessages: true,
+        serverAdmins: serverAdmins({ prisma, env }),
       });
   const { email, localEmailEmulator, lifecycleEmailKinds, botEmail } = apiEmail(env, {
     override: emailOverride,

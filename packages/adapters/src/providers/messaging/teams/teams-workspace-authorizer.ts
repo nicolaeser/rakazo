@@ -20,6 +20,7 @@ type TokenResponse = { id_token?: unknown; access_token?: unknown; error?: unkno
  */
 export class TeamsWorkspaceAuthorizer implements MessagingWorkspaceAuthorizer {
   readonly provider = "teams";
+  readonly homeWorkspaceOnly: boolean;
   private readonly multiTenant: boolean;
   private readonly homeTenant: string;
 
@@ -35,6 +36,7 @@ export class TeamsWorkspaceAuthorizer implements MessagingWorkspaceAuthorizer {
     private readonly fetcher: typeof fetch = fetch,
   ) {
     this.multiTenant = config.appType?.toLowerCase() === "multitenant";
+    this.homeWorkspaceOnly = !this.multiTenant;
     this.homeTenant = config.tenantId.toLowerCase();
     if (!this.multiTenant && !TENANT_ID.test(this.homeTenant))
       throw new Error("Teams workspace connections need the tenant ID as a GUID");

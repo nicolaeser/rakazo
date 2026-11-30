@@ -1,6 +1,7 @@
 import type { MessagingInstallProvider, SecretStore } from "@rakazo/adapter-kit";
 import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
 import type { Actor } from "@rakazo/contracts";
+import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { IsolationError } from "@rakazo/db";
 import { expect, it, vi } from "vitest";
@@ -13,8 +14,14 @@ const actor: Actor = {
   email: "fake@example.test",
   isDeploymentOwner: false,
 };
+/** A chat app the deployment's one registration serves, asked by a server admin. */
+const shared = {
+  sharedCredential: true,
+  directWorkspaces: true,
+  isServerAdmin: async () => true,
+};
 /** `remote` is whether the secret store keeps credentials elsewhere, as a hosted one does. */
-function fixture(remote = true) {
+function fixture(remote = true, served?: typeof shared) {
   let session: {
     id: string;
     provider: string;
@@ -26,7 +33,10 @@ function fixture(remote = true) {
   let installation: Record<string, unknown> | null = null;
   const prisma = {
     bot: { findFirst: vi.fn(async () => ({ id: "bot-a", spaceId: "space-a" })) },
-    spaceMember: { findFirst: vi.fn(async () => ({ id: "member-a" })) },
+    spaceMember: {
+      findFirst: vi.fn(async () => ({ id: "member-a", role: "owner" })),
+      findUnique: vi.fn(async () => ({ role: "owner" })),
+    },
     messagingInstallSession: {
       create: vi.fn(async ({ data }) => {
         session = data;
@@ -99,6 +109,7 @@ function fixture(remote = true) {
       secrets,
       provider,
       cleanup.jobs,
+      served,
     ),
     prisma,
     provider,
@@ -434,4 +445,78 @@ it("keeps a failure to save the installation a fault", async () => {
   const outage = new Error("Authorization expired: connection reset");
   f.prisma.messagingInstallation.create.mockRejectedValueOnce(outage);
   await expect(f.manager.complete(actor, state, "code")).rejects.toBe(outage);
+});
+
+/** A workspace of the shared registration that someone else connected. */
+function heldElsewhere(f: ReturnType<typeof fixture>) {
+  f.setInstallation({
+    id: "earlier",
+    provider: "slack",
+    workspaceId: "T1",
+    spaceId: "space-b",
+    userId: "user-b",
+    botId: "bot-b",
+    ciphertext: "earlier-sealed",
+  });
+}
+it("seals a taken-over workspace under its new connection and cleans up the earlier one's value", async () => {
+  const f = fixture(true, shared);
+  const state = await begin(f);
+  heldElsewhere(f);
+  await f.manager.complete(actor, state, "code");
+  const id = f.getInstallation()!.id as string;
+  expect(id).not.toBe("earlier");
+  expect(f.secrets.put).toHaveBeenCalledWith("fake-token", expect.anything(), { recordId: id });
+  expect(f.secrets.delete).toHaveBeenCalledExactlyOnceWith("earlier-sealed", stored("earlier"));
+  expect(f.cleanup.queued.size).toBe(0);
+});
+it("takes over nothing when the workspace's connection changed after it was read", async () => {
+  const f = fixture(true, shared);
+  const state = await begin(f);
+  heldElsewhere(f);
+  // The holder disconnected or reconnected between the read and the write.
+  f.prisma.messagingInstallation.deleteMany.mockResolvedValueOnce({ count: 0 });
+  await expect(f.manager.complete(actor, state, "code")).rejects.toBeInstanceOf(
+    MessagingInstallRefusedError,
+  );
+  expect(f.prisma.messagingInstallation.create).not.toHaveBeenCalled();
+  expect(f.secrets.delete).toHaveBeenCalledExactlyOnceWith(
+    "sealed-token",
+    stored(expect.any(String)),
+  );
+});
+/** A connection of the shared registration, about to move to another of its holder's bots. */
+async function connected(f: ReturnType<typeof fixture>) {
+  await f.manager.complete(actor, await begin(f), "code");
+  f.prisma.bot.findFirst.mockResolvedValueOnce({ id: "bot-b", name: "Second" } as never);
+  vi.mocked(f.secrets.put).mockResolvedValueOnce({ id: "", ref: "moved", ciphertext: "moved" });
+  return f.getInstallation()!.id as string;
+}
+it("seals a connection's value again under the id its new bot gives it", async () => {
+  const f = fixture(true, shared);
+  const id = await connected(f);
+  const moved = await f.manager.setBot(actor, id, "bot-b");
+  expect(moved?.id).not.toBe(id);
+  expect(f.getInstallation()).toMatchObject({ id: moved!.id, botId: "bot-b", ciphertext: "moved" });
+  expect(f.secrets.load).toHaveBeenCalledWith("sealed-token", id);
+  expect(f.secrets.put).toHaveBeenLastCalledWith("fake-token", expect.anything(), {
+    recordId: moved!.id,
+  });
+  expect(f.secrets.delete).toHaveBeenCalledExactlyOnceWith("sealed-token", stored(id));
+});
+it("changes no bot when the connection changed after it was read", async () => {
+  const f = fixture(true, shared);
+  const id = await connected(f);
+  f.prisma.messagingInstallation.updateMany.mockResolvedValueOnce({ count: 0 });
+  await expect(f.manager.setBot(actor, id, "bot-b")).rejects.toMatchObject({ kind: "CONFLICT" });
+  expect(f.getInstallation()).toMatchObject({ id, botId: "bot-a", ciphertext: "sealed-token" });
+  expect(f.secrets.delete).toHaveBeenCalledExactlyOnceWith("moved", stored(expect.any(String)));
+});
+it("asks the person to try again when a connection changed as they disconnected it", async () => {
+  const f = fixture();
+  await f.manager.complete(actor, await begin(f), "code");
+  const id = f.getInstallation()!.id as string;
+  f.prisma.messagingInstallation.deleteMany.mockResolvedValueOnce({ count: 0 });
+  await expect(f.manager.remove(actor, id)).rejects.toBeInstanceOf(ClientError);
+  expect(f.secrets.delete).not.toHaveBeenCalled();
 });

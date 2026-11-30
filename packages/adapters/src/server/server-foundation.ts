@@ -31,7 +31,7 @@ import {
 } from "../meetings/meeting-provider.js";
 import { MeetingService } from "../meetings/meeting-service.js";
 import { ChatSdkMessagingSurface } from "../messaging/chat-sdk-surface.js";
-import type { WorkspaceMessagingConfig } from "../messaging/messaging-composition.js";
+import type { ServerAdmins, WorkspaceMessagingConfig } from "../messaging/messaging-composition.js";
 import {
   installedMessaging,
   servedByWorkspaceInstalls,
@@ -191,7 +191,8 @@ export async function createPushDelivery(input: {
 
 /**
  * The chat apps this deployment connects. `pollInboundMessages` is true only in the one process
- * that registers the inbound sink: Telegram allows a single getUpdates consumer.
+ * that registers the inbound sink: Telegram allows a single getUpdates consumer. `serverAdmins`
+ * comes from the process where people connect workspaces; elsewhere nobody is a server admin.
  */
 export function configuredMessaging(input: {
   prisma: PrismaClient;
@@ -201,6 +202,7 @@ export function configuredMessaging(input: {
   deploymentModelConfigured: boolean;
   openSignup: boolean;
   pollInboundMessages: boolean;
+  serverAdmins?: ServerAdmins;
 }) {
   const { env } = input;
   const platforms = messagingPlatformsFromEnv(env, {
@@ -212,7 +214,14 @@ export function configuredMessaging(input: {
   })
     ? new ChatSdkMessagingSurface(platforms)
     : undefined;
-  return installedMessaging(input.prisma, input.secrets, env, legacy, input.jobs);
+  return installedMessaging(
+    input.prisma,
+    input.secrets,
+    env,
+    legacy,
+    input.jobs,
+    input.serverAdmins,
+  );
 }
 
 /** The configured meeting and calendar providers and the services over them. */

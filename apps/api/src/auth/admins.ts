@@ -14,6 +14,14 @@ export async function isAdmin(deps: AdminDeps, userId: string): Promise<boolean>
   return Boolean(user?.emailVerified && admins.includes(user.email.toLowerCase()));
 }
 
+/** The server admins as chat apps ask about them: whether any is named, and who is one. */
+export function serverAdmins(deps: AdminDeps) {
+  return {
+    named: (deps.env.adminEmails ?? []).length > 0,
+    includes: (userId: string) => isAdmin(deps, userId),
+  };
+}
+
 export async function requireAdmin(deps: AdminDeps, userId: string): Promise<void> {
   if (!(await isAdmin(deps, userId))) throw new ORPCError("FORBIDDEN", { message: "Admins only" });
 }

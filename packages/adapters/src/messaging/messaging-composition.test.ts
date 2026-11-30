@@ -1,9 +1,10 @@
 import type { MessagingSurface, SecretStore } from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
+import { createLogger, createTestSink, getLogger, installLogger } from "@rakazo/logging";
 import { describe, expect, it } from "vitest";
 import { fakeCleanupJobs } from "../secrets/secret-cleanup.test-support.js";
 import { InstalledMessagingSurface } from "./installed-messaging-surface.js";
-import type { WorkspaceMessagingConfig } from "./messaging-composition.js";
+import type { ServerAdmins, WorkspaceMessagingConfig } from "./messaging-composition.js";
 import { installedMessaging, servedByWorkspaceInstalls } from "./messaging-composition.js";
 
 const slack = {
@@ -24,13 +25,18 @@ const deployment = {
   platforms: () => [{ provider: "teams", capabilities: { direct: true, groups: true } }],
 } as unknown as MessagingSurface;
 
-function compose(config: WorkspaceMessagingConfig, fallback: MessagingSurface | undefined) {
+function compose(
+  config: WorkspaceMessagingConfig,
+  fallback: MessagingSurface | undefined,
+  serverAdmins?: ServerAdmins,
+) {
   return installedMessaging(
     {} as PrismaClient,
     {} as SecretStore,
     config,
     fallback,
     fakeCleanupJobs().jobs,
+    serverAdmins,
   );
 }
 
@@ -68,6 +74,24 @@ describe("installedMessaging", () => {
       "slack",
       "teams",
     ]);
+  });
+
+  it("warns once when only a server admin could connect anything and none is named", () => {
+    const sink = createTestSink();
+    const previous = getLogger();
+    installLogger(createLogger({ service: "test", sinks: [sink] }));
+    const admins = (named: boolean) => ({ named, includes: async () => false });
+    try {
+      // Other organizations may sign in, an admin is named, or nobody connects in this process.
+      compose({ apiUrl, ...teams, teamsAppType: "MultiTenant" }, deployment, admins(false));
+      compose({ apiUrl, ...teams }, deployment, admins(true));
+      compose({ apiUrl, ...teams }, deployment);
+      expect(sink.events).toEqual([]);
+      compose({ apiUrl, ...teams }, deployment, admins(false));
+      expect(sink.events).toMatchObject([{ level: "warn" }]);
+    } finally {
+      installLogger(previous);
+    }
   });
 
   it("offers no organization connection while the deployment's surface does not serve the app", () => {

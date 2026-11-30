@@ -60,6 +60,12 @@ it.each([
   });
 });
 
+it("declares that sign-in only returns its own organization unless other organizations are admitted", () => {
+  const only = (appType?: string) =>
+    new TeamsWorkspaceAuthorizer({ ...config, appType }).homeWorkspaceOnly;
+  expect([only(), only("MultiTenant")]).toEqual([true, false]);
+});
+
 it("refuses to start in single-tenant mode without a tenant GUID", () => {
   expect(
     () => new TeamsWorkspaceAuthorizer({ ...config, appType: undefined, tenantId: "contoso" }),
