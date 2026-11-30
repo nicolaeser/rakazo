@@ -9,6 +9,7 @@ import {
   PostgresRealtimeFanout,
   TeamChat,
 } from "@rakazo/adapters";
+import { mountDiscord } from "@rakazo/adapters/discord-messaging";
 import type { Actor } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import {
@@ -23,11 +24,6 @@ import {
 import { getLogger } from "@rakazo/logging";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  DiscordGatewayEvents,
-  OpenDiscordGateway,
-} from "../../../../packages/adapters/src/providers/messaging/discord/discord-gateway-socket.js";
-import { mountDiscord } from "../../../../packages/adapters/src/providers/messaging/discord/discord-messaging.js";
 import { startMessagingRuntime } from "./messaging-runtime.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -42,6 +38,9 @@ const BOT_USER = { id: BOT.applicationId, username: "Rakazo", bot: true };
 const LEASE = "messaging-inbound:discord";
 
 type Person = Awaited<ReturnType<typeof provisionMessagingIdentity>>;
+/** What the mount takes in place of the socket its Gateway events arrive over. */
+type OpenDiscordGateway = NonNullable<NonNullable<Parameters<typeof mountDiscord>[2]>["open"]>;
+type DiscordGatewayEvents = Parameters<OpenDiscordGateway>[0];
 type Fields = Record<string, unknown>;
 
 /**

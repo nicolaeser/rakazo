@@ -317,7 +317,9 @@ function receiveFromListener(adapter: DiscordAdapter): void {
  * Room fields the Chat SDK message does not carry, from the thread id, so a message read back as
  * history gets the same as one that arrived. A server is the workspace and a channel the room. A
  * thread is a reply thread of the channel it is in, so the message is filed under the channel
- * and an answer names the thread to go to. A direct message is not a room and gets none.
+ * and an answer names the thread to go to. The message's own thread id becomes the channel's:
+ * it is kept as the room's address, and an answer to a message outside any thread goes there
+ * as it is. A direct message is not a room and gets none.
  */
 function enrichDiscordRoom(
   raw: unknown,

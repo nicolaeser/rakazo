@@ -44,7 +44,7 @@ export type OpenDiscordGateway = (
  * message says. The last is privileged: it is switched on for the application in Discord's
  * Developer Portal, and without it Discord closes the socket (4014).
  */
-export const DISCORD_GATEWAY_INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15);
+const DISCORD_GATEWAY_INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15);
 
 /** Closes that opening the connection again cannot fix: an operator has to change something. */
 const FATAL_CLOSES: Record<number, string> = {
