@@ -1,4 +1,9 @@
-import { MAX_RETRY_AFTER_MS, parseRetryAfter, readBoundedJsonResponse } from "@rakazo/core";
+import {
+  deadlineSignal,
+  MAX_RETRY_AFTER_MS,
+  parseRetryAfter,
+  readBoundedJsonResponse,
+} from "@rakazo/core";
 import { MESSAGING_SEND_TIMEOUT_MS } from "../../../messaging/messaging-platform-descriptor.js";
 
 /** Passed to the adapter as well, which would otherwise take a base URL from the environment. */
@@ -37,6 +42,8 @@ export type DiscordRequest = (
     /** A form goes out as it is, anything else as JSON. */
     body?: unknown;
     timeoutMs?: number;
+    /** Ends the request sooner than its time limit does. */
+    signal?: AbortSignal;
   },
 ) => Promise<Response>;
 
@@ -45,7 +52,7 @@ export type DiscordRequest = (
  * outbox, and an error keeps Discord's code and the wait a rate limit asks for.
  */
 export function discordApi(botToken: string, fetcher: typeof fetch = fetch): DiscordRequest {
-  return async (path, { method, body, timeoutMs = MESSAGING_SEND_TIMEOUT_MS }) => {
+  return async (path, { method, body, timeoutMs = MESSAGING_SEND_TIMEOUT_MS, signal }) => {
     const form = body instanceof FormData;
     const response = await fetcher(`${DISCORD_API_URL}${path}`, {
       method,
@@ -55,7 +62,7 @@ export function discordApi(botToken: string, fetcher: typeof fetch = fetch): Dis
         ...(body === undefined || form ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body) }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: deadlineSignal(timeoutMs, signal),
     });
     if (response.ok) return response;
     throw await apiError(response);
