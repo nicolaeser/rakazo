@@ -98,6 +98,13 @@ export type ConnectableChatApp = {
   directMessages: "workspace" | "personal";
 };
 
+/** A chat app that connects workspaces, as an installations status lists it for one person. */
+export type PersonalChatApp = ConnectableChatApp & {
+  personalLinkAvailable: boolean;
+  /** Whether this person may connect a workspace of it from the open Space. Absent means yes. */
+  canConnect?: boolean | undefined;
+};
+
 /**
  * The chat apps that connect workspaces, from an installations status, each with whether this
  * person can link their own direct messages on it. An older server sends no `providers` and means
@@ -106,8 +113,8 @@ export type ConnectableChatApp = {
 export function connectableChatApps(status: {
   available: boolean;
   personalLinkAvailable?: boolean | undefined;
-  providers?: ReadonlyArray<ConnectableChatApp & { personalLinkAvailable: boolean }> | undefined;
-}): Array<ConnectableChatApp & { personalLinkAvailable: boolean }> {
+  providers?: ReadonlyArray<PersonalChatApp> | undefined;
+}): PersonalChatApp[] {
   if (status.providers) return [...status.providers];
   // compat-shim(after v0.16.0): read the fields an older server sends.
   return status.available
@@ -169,7 +176,7 @@ export type WorkspaceChatApp = {
   personalLink: boolean;
   /**
    * How a workspace is connected: `row` from a row of the app's own while it has no saved workspace
-   * or code link here, `add` from a row after those, null when this deployment cannot connect one.
+   * or code link here, `add` from a row after those, null when this person cannot connect one.
    */
   connect: "row" | "add" | null;
   /** This person can link their direct messages through a teammate's workspace. */
@@ -183,7 +190,7 @@ export type WorkspaceChatApp = {
  */
 export function messagingChatApps<Identity extends { provider: string }>(input: {
   providers: readonly string[];
-  connectable: readonly (ConnectableChatApp & { personalLinkAvailable?: boolean })[];
+  connectable: readonly (ConnectableChatApp & Partial<PersonalChatApp>)[];
   installations: readonly { provider: string }[];
   identities: readonly Identity[];
 }) {
@@ -195,25 +202,27 @@ export function messagingChatApps<Identity extends { provider: string }>(input: 
   const saved = new Set(input.installations.map(({ provider }) => provider));
   const apps = new Map(input.connectable.map((app) => [app.provider, app]));
   // An app with saved workspaces is listed with them, even when it also links with a code.
-  const workspaceApps = [...new Set([...installable, ...saved])].map(
-    (provider): WorkspaceChatApp => {
+  const workspaceApps = [...new Set([...installable, ...saved])]
+    .map((provider): WorkspaceChatApp => {
       const app = apps.get(provider);
       const personalLink = app?.directMessages === "personal" && linkable.includes(provider);
       return {
         provider,
         personalLink,
-        connect: installable.includes(provider)
-          ? personalLink || saved.has(provider)
-            ? "add"
-            : "row"
-          : null,
+        connect:
+          installable.includes(provider) && app?.canConnect !== false
+            ? personalLink || saved.has(provider)
+              ? "add"
+              : "row"
+            : null,
         memberLink:
           app?.directMessages === "workspace" &&
           Boolean(app.personalLinkAvailable) &&
           input.providers.includes(provider),
       };
-    },
-  );
+    })
+    // One this person may not connect is listed only for what they can still do with it.
+    .filter((app) => app.connect || app.memberLink || saved.has(app.provider));
   const listed = new Set(workspaceApps.map(({ provider }) => provider));
   const linkProviders = linkable.filter((provider) => !listed.has(provider));
   return {
@@ -223,4 +232,20 @@ export function messagingChatApps<Identity extends { provider: string }>(input: 
       ({ provider }) => !listed.has(provider) && !linkProviders.includes(provider),
     ),
   };
+}
+
+/**
+ * Whether a connected workspace's "Change bot" offers the open Space's `bots`: it can move, there
+ * is another to move to, and it answers as one of them. A connection whose bot is not among them
+ * lives in another Space, whose bots these are not.
+ */
+export function canChangeWorkspaceBot(
+  installation: { botId: string; botChangeable?: boolean | undefined },
+  bots: readonly { id: string }[],
+): boolean {
+  return (
+    Boolean(installation.botChangeable) &&
+    bots.length > 1 &&
+    bots.some((bot) => bot.id === installation.botId)
+  );
 }

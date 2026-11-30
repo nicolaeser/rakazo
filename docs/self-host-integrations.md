@@ -254,9 +254,10 @@ model for that decision, set both `TEAM_CHAT_JUDGE_PROVIDER` and `TEAM_CHAT_JUDG
 One bot registration serves the whole deployment, not one Rakazo account, space, or bot. Each
 person links their own Teams personal chat to one of their bots with a code,
 and replies use that linked conversation, including after a server restart. Channels and group
-chats are team conversations, as in a Slack workspace: someone connects their Microsoft 365
-organization from Messaging settings by signing in with Microsoft, and that organization's
-channels and group chats answer as their bot. Teams rooms are never linked person by person.
+chats are team conversations, as in a Slack workspace: a server admin or a Space owner connects a
+Microsoft 365 organization from Messaging settings by signing in with Microsoft, and that
+organization's channels and group chats answer as their bot. Teams rooms are never linked person
+by person.
 
 Set these on the API and worker:
 
@@ -304,16 +305,32 @@ needed.
 3. Set `TEAMS_WORKSPACE_INSTALL=true` and `API_URL` on the API and worker, then restart both. In
    single-tenant mode `TEAMS_APP_TENANT_ID` must be the tenant's GUID, not a domain name.
 
-A person then connects from **Settings → Messaging** by choosing
-**Add Microsoft Teams organization** and signing in with a Microsoft work or school account. The
-button that links a personal chat reads **Link DMs** from then on, and **Connect** on a
-deployment where organizations cannot connect. The organization they sign in to answers as their
-first bot in the space they have open. Anyone who can sign in to the organization can connect it.
-The first one holds it: anyone else sees **Could not connect**, and the holder can reconnect only
-with the same bot and space. The connection lasts while its owner stays a member of that space
-and the bot stays active. The owner disconnects it with **Disconnect** in the menu on its row.
-The organization's channels and group chats are then no longer answered, not even by a reply
-that was still being written; personal chats that members linked keep working.
+Someone then connects from **Settings → Messaging** by choosing
+**Add Microsoft Teams organization** and signing in with a Microsoft work or school account. Only
+an owner of the Space they have open sees that button. The registration's own organization, the
+one `TEAMS_APP_TENANT_ID` names, also takes a server admin: a verified account listed in
+`RAKAZO_ADMIN_EMAILS`. With a single-tenant registration, the default, that is the only
+organization, so only server admins see the button. Everyone else links their personal chat with a
+code; that button reads **Link DMs** where Teams has other rows and **Connect** where it has none.
+
+The organization answers as the first bot of whoever connected it, in the space they have open.
+The first one holds it: anyone else sees **Could not connect**, except a server admin, who takes it
+over. The earlier holder's connection then ends, and the organization's channels and group chats
+start again under the admin's bot. The connection lasts while its holder stays a member of that
+space and the bot stays active.
+
+The menu on the organization's row holds the rest, for its holder:
+
+- **Change bot** moves the connection to another of the holder's bots in the same space. Its
+  channels and group chats start again with that bot; the earlier conversations stay with the old
+  bot as history.
+- **Answer unlinked DMs** has the organization's bot answer the personal chats of people in the
+  organization who linked no bot of their own. It is off until the holder turns it on. Someone who
+  links their own bot is answered by it from then on. Those chats belong to the organization's
+  bot, so everyone in its space can read them, and their runs use the bot owner's account.
+- **Disconnect** ends the connection. The organization's channels and group chats are then no
+  longer answered, not even by a reply that was still being written; personal chats that members
+  linked keep working.
 
 The sign-in finishes in the web app, in the browser that started it and as the person who
 started it. Mobile opens it in the system browser, where that person may first have to sign in
@@ -334,9 +351,10 @@ connects. A connected organization's rooms go to its own bot.
 #### Single-tenant or multi-tenant
 
 With `TEAMS_APP_TYPE` unset or `SingleTenant`, only the organization that owns the registration
-can sign in and connect. Microsoft stopped creating multi-tenant Azure Bots after July 31, 2025,
-so a bot created since then is single-tenant, or a managed identity, which Rakazo does not
-support (see [Azure Bot app types](https://learn.microsoft.com/en-us/azure/bot-service/abs-quickstart)).
+can sign in and connect, and only a server admin can connect it. Microsoft stopped creating
+multi-tenant Azure Bots after July 31, 2025, so a bot created since then is single-tenant, or a
+managed identity, which Rakazo does not support
+(see [Azure Bot app types](https://learn.microsoft.com/en-us/azure/bot-service/abs-quickstart)).
 
 `MultiTenant` requests the bot's tokens as a multi-tenant bot and accepts a sign-in from any
 Microsoft Entra organization; personal Microsoft accounts cannot connect. It needs an Azure Bot

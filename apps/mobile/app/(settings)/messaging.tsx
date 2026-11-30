@@ -6,10 +6,12 @@ import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type {
   MessagingAgentConnection,
   MessagingChannelMembership,
+  MessagingInstallationSummary,
   MessagingStatus,
 } from "@rakazo/contracts";
 import type { WorkspaceChatApp } from "@rakazo/core";
 import {
+  canChangeWorkspaceBot,
   chatAppWorkspaceKind,
   connectableChatApps,
   createMessagingLinkGuard,
@@ -409,32 +411,76 @@ export default function MessagingSettings() {
       linkCode(`app:${provider}`),
     ];
   };
+  /**
+   * A connected workspace. Its menu links direct messages where they arrive through it, moves it to
+   * another bot where it can move, and has its bot answer unlinked DMs where it offers that.
+   */
+  const workspaceRow = (installation: MessagingInstallationSummary, personalLink: boolean) => {
+    const { id, provider, botId } = installation;
+    const answering = installation.answersDirectMessages;
+    return [
+      <SettingsRow
+        key={id}
+        title={messagingProviderName(provider)}
+        detail={[installation.workspaceName, installation.botName ?? botName(botId)]
+          .filter(Boolean)
+          .join(", ")}
+        trailing={rowMenu(
+          provider,
+          [
+            // Personal direct messages link from the app's own row instead.
+            ...(!personalLink && status?.providers.includes(provider)
+              ? [{ id: "link-dms", title: t`Link DMs` }]
+              : []),
+            ...(canChangeWorkspaceBot(installation, bots)
+              ? [
+                  {
+                    id: "change",
+                    title: t`Change bot`,
+                    subactions: bots.map((bot) => ({
+                      id: `bot:${bot.id}`,
+                      title: bot.name,
+                      attributes: { disabled: bot.id === botId },
+                      state: bot.id === botId ? ("on" as const) : undefined,
+                    })),
+                  },
+                ]
+              : []),
+            ...(answering === undefined
+              ? []
+              : [
+                  {
+                    id: "answer-dms",
+                    title: t`Answer unlinked DMs`,
+                    state: answering ? ("on" as const) : ("off" as const),
+                  },
+                ]),
+          ],
+          (action) => {
+            if (action === "link-dms") startLink(`install:${id}`, provider, botId);
+            else if (action === "answer-dms")
+              act((send) =>
+                send("messaging/installations/setDirectMessages", { id, enabled: !answering }),
+              );
+            else if (action.startsWith("bot:"))
+              act((send) =>
+                send("messaging/installations/setBot", { id, botId: action.slice("bot:".length) }),
+              );
+          },
+          {
+            title: t`Disconnect`,
+            run: (send) => send("messaging/installations/remove", { id }),
+          },
+        )}
+      />,
+      linkCode(`install:${id}`),
+    ];
+  };
   /** An app that connects workspaces: its saved ones, how it links direct messages, then adding one. */
   const workspaceAppRows = ({ provider, personalLink, connect, memberLink }: WorkspaceChatApp) => [
     ...installations.installations
       .filter((installation) => installation.provider === provider)
-      .map((installation) => [
-        <SettingsRow
-          key={installation.id}
-          title={messagingProviderName(provider)}
-          detail={[installation.workspaceName, installation.botName ?? botName(installation.botId)]
-            .filter(Boolean)
-            .join(", ")}
-          trailing={rowMenu(
-            provider,
-            // Personal direct messages link from the app's own row instead.
-            !personalLink && status?.providers.includes(provider)
-              ? [{ id: "link-dms", title: t`Link DMs` }]
-              : [],
-            () => startLink(`install:${installation.id}`, provider, installation.botId),
-            {
-              title: t`Disconnect`,
-              run: (send) => send("messaging/installations/remove", { id: installation.id }),
-            },
-          )}
-        />,
-        linkCode(`install:${installation.id}`),
-      ]),
+      .map((installation) => workspaceRow(installation, personalLink)),
     personalLink
       ? linkRows(provider, true)
       : identitiesOf(provider).map((identity) => identityRow(identity)),
