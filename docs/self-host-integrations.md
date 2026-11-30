@@ -183,8 +183,8 @@ search the public directory on demand. Each service handles its own authorizatio
 Messaging adapters are optional. Configure credentials for the platforms you need; users link
 their own bots from **Settings → Messaging**. See [Chat apps](./messaging-apps.md) for the supported
 direct-message and group flows. WhatsApp, Feishu/Lark, and Photon are direct-message only.
-Slack workspaces and connected Teams organizations bring their channels in as team
-conversations; Telegram and iMessage through Sendblue use personal group linking.
+Slack workspaces, connected Teams organizations and connected Discord servers bring their channels
+in as team conversations; Telegram and iMessage through Sendblue use personal group linking.
 
 Each platform turns on when its full set of credentials is present on the API and worker.
 Webhooks arrive at `/api/v1/messaging/webhook/<provider>`.
@@ -198,6 +198,7 @@ Webhooks arrive at `/api/v1/messaging/webhook/<provider>`.
 | Feishu/Lark                 | `LARK_APP_ID`, `LARK_APP_SECRET`, `LARK_VERIFICATION_TOKEN`; `LARK_ENCRYPT_KEY` when event encryption is on; `LARK_DOMAIN` (`feishu`, the default, or `lark`)                                      |
 | Microsoft Teams             | `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, `TEAMS_APP_TENANT_ID`; optional `TEAMS_APP_TYPE`, `TEAMS_WORKSPACE_INSTALL` (see below)                                                                      |
 | Slack                       | See below                                                                                                                                                                                          |
+| Discord                     | `DISCORD_BOT_TOKEN`, `DISCORD_APPLICATION_ID`; optional `DISCORD_CLIENT_SECRET`. No webhook (see below)                                                                                            |
 
 ### WhatsApp Business Cloud
 
@@ -217,7 +218,7 @@ An extra bot named `<NAME>` (letters and digits) uses the provider
 `telegram-<name>` and the webhook `/api/v1/messaging/webhook/telegram-<name>`; see
 [settings with names you choose](./self-host-configuration.md#settings-with-names-you-choose).
 Telegram groups use personal group linking, like iMessage: each linked member approves their own
-bot, and the per-room listening settings belong to Slack and Teams team conversations only. In
+bot, and the per-room listening settings belong to Slack, Teams and Discord team conversations only. In
 BotFather run `/setprivacy` on the bot and choose **Disable** (or make it a group admin), or the
 bot only receives group messages that mention it. Broadcast channel posts never start runs.
 Multiple bots can run side by side, allowing one person to link a different Rakazo bot through
@@ -533,6 +534,179 @@ Slack identities/conversations must be relinked before using workspace installs.
 `TEAM_CHAT_BOT_ID` only selects a channel bot for the static configuration. It does
 not override workspace installations or personal DMs. Slack tools authorized from
 the Integrations screen are a separate connection from this messaging surface.
+
+### Discord
+
+One Discord application and its bot serve the whole deployment. Each person links their own direct
+messages with the bot to one of their bots with a code. A server's channels are team
+conversations, as in a Slack workspace: someone connects the server from Messaging settings by
+adding the bot to it, and its channels answer as their bot. Channels are never linked person by
+person.
+
+Set these on the API and worker:
+
+| Setting                  | Value                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `DISCORD_APPLICATION_ID` | The **Application ID** on the application's **General Information** page                                    |
+| `DISCORD_BOT_TOKEN`      | The token from **Reset Token** on the **Bot** page                                                           |
+| `DISCORD_CLIENT_SECRET`  | Optional: lets people [connect servers](#connect-servers); startup then fails without `API_URL` or the above |
+
+The application ID and the token together turn Discord on. Other `DISCORD_*` variables that
+Discord libraries read, such as `DISCORD_PUBLIC_KEY` or `DISCORD_MENTION_ROLE_IDS`, have no effect.
+The API receives and sends, and the worker sends, so both need the settings; the Compose files pass
+all three to both.
+
+Messages arrive only over a connection the API opens to Discord, its Gateway. Nothing is received
+over HTTP: there is no webhook or interactions endpoint to register, and receiving needs no public
+address. `API_URL` matters only for connecting servers, because Discord sends the browser back to
+it.
+
+#### Create the bot
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), choose
+   **New Application**, name it, and create it. Copy the **Application ID** from
+   **General Information** into `DISCORD_APPLICATION_ID`.
+2. On the **Bot** page, choose **Reset Token** and copy the token into `DISCORD_BOT_TOKEN`. Discord
+   shows it only once, and anyone who has it can act as the bot.
+3. On the same page, under **Privileged Gateway Intents**, turn on **Message Content Intent** and
+   save. Without it Discord refuses the connection and no message arrives at all, not even a direct
+   message; the API logs an error naming the intent and tries again only after a long wait. An
+   application in 100 or more servers needs Discord's verification and its approval for this
+   intent ([privileged intents](https://docs.discord.com/developers/events/gateway#privileged-intents)).
+4. Set both settings on the API and worker, then restart both.
+
+People can now link their direct messages, but Discord delivers a direct message only between the
+bot and someone who shares a server with it, and the bot is in none yet. It joins a server when
+someone connects one (below). On a deployment without server connections, add it with an invite
+link from the portal's **OAuth2 → URL Generator** with the `bot` scope; that server's channels get
+no answer.
+
+#### Connect servers
+
+Connecting a server adds the bot to it through Discord's sign-in, with the application's own client
+secret; no second application is needed.
+
+1. On the application's **OAuth2** page, under **Redirects**, add exactly
+   `<API_URL>/api/v1/messaging/install/discord/callback` with your public API origin, such as
+   `https://rakazo.example.com/api/v1/messaging/install/discord/callback`, and save. Copy the
+   **Client Secret** into `DISCORD_CLIENT_SECRET`; choose **Reset Secret** if none is shown.
+2. On the **Bot** page, turn on **Requires OAuth2 Code Grant**. Discord then adds the bot to a
+   server only through a full sign-in like Rakazo's, so a plain invite link cannot add it to a
+   server nobody connected
+   ([advanced bot authorization](https://docs.discord.com/developers/topics/oauth2#advanced-bot-authorization)).
+3. On the same page, leave **Public Bot** on so that people other than the application's owner can
+   connect their servers. With it off, only the owner can add the bot
+   ([bot authorization flow](https://docs.discord.com/developers/topics/oauth2#bot-authorization-flow)).
+4. Set `DISCORD_CLIENT_SECRET` and `API_URL` on the API and worker, then restart both.
+
+A person then connects from **Settings → Messaging** by choosing **Add Discord server**, picking a
+server on Discord's page and confirming the bot's permissions. Discord offers the servers where
+they have the proper permissions, which in practice means **Manage Server**. The button that links
+direct messages reads **Link DMs** from then on, and **Connect** on a deployment where servers
+cannot connect. The server answers as their first bot in the space they have open, and is named as
+Discord names it. The first one to connect a server holds it: anyone else sees
+**Could not connect**, and the holder can reconnect only with the same bot and space. The
+connection lasts while its owner stays a member of that space and the bot stays active.
+
+Only the person who started a connection can finish it, in the web app, and Rakazo takes the server
+from Discord's answer to the sign-in, never from the address the browser comes back with. Mobile
+opens the sign-in in the system browser, where that person may first have to sign in to Rakazo.
+
+When it joins, the bot asks for these permissions and no others:
+
+| Permission               | Used to                                                 |
+| ------------------------ | ------------------------------------------------------- |
+| View Channels            | See channels and read their messages                    |
+| Send Messages            | Answer in channels                                      |
+| Send Messages in Threads | Answer in threads                                       |
+| Attach Files             | Send files                                              |
+| Read Message History     | Read the earlier messages of the thread a mention is in |
+
+It asks for no Administrator, no Mention Everyone and no right to create threads. Channel
+permission overrides still apply: the bot sees and answers only in channels where it may view and
+send messages ([permissions](https://docs.discord.com/developers/topics/permissions#permission-overwrites)).
+
+A channel message from a server nobody connected gets no answer, even with the bot in that server.
+`TEAM_CHAT_BOT_ID` answers no Discord channel: Discord channels always need a connection.
+
+#### Disconnect servers
+
+The holder disconnects a server with **Disconnect** in the menu on its row. The bot then leaves the
+server and its channels are no longer answered; to use it there again, connect the server again.
+Deleting the bot that answers a server, or the space it belongs to, disconnects it the same way.
+
+- When the bot is removed in Discord, by kicking it or deleting the server, the connection stays
+  listed in Rakazo until its holder disconnects it there.
+- When a connection stops answering without a disconnect, for example because its holder left the
+  space, the bot stays in the server and Rakazo answers nothing there. Remove the bot in the
+  server's settings in Discord.
+
+#### What runs where
+
+One API process holds the connection to Discord at a time; with several API instances, the others
+stand by. When the holder stops, as in a deploy, another takes over within moments, and when it
+crashes, within about a minute. Discord does not hand a new connection the messages sent before it
+opened, so a message sent while no instance holds the connection is not delivered: the person sends
+it again. Replies go out from the API and the worker.
+
+Discord allows a bot 1,000 new connections a day and resets its token when it goes over
+([identifying](https://docs.discord.com/developers/events/gateway#identifying)). Rakazo therefore
+waits between attempts, from 30 seconds up to 10 minutes, and keeps a reserve of that budget, so a
+lost connection is not opened again at once.
+
+#### Limits
+
+- Replies longer than 2,000 characters are sent as several messages. A part that would be longer
+  once formatted for Discord is sent as the text the bot wrote, which Discord also reads as
+  Markdown, and the API or worker that sent it logs `sending a Discord reply as literal text`.
+- Tables are sent as a monospace block, an image inside a reply as a link to it, and headings keep
+  up to three levels.
+- The bot sends files up to 20 MiB each, Discord's default
+  ([uploading files](https://docs.discord.com/developers/reference#uploading-files)). A larger file
+  is not sent, and the person gets `Could not send "<file name>".` instead.
+- Discord shows the bot typing for about 10 seconds after a message arrives, not until the reply is
+  sent.
+- A reply goes into the channel, or into the thread the message was in. Rakazo opens no threads.
+- A reply notifies only the people it mentions, never a role, `@everyone` or `@here`.
+- Posts from other bots and from webhooks are automated senders, handled by each conversation's
+  **Automated senders** setting.
+- Discord refuses a message to someone who blocked the bot or shares no server with it
+  ([error codes](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json-json-error-codes)).
+  Rakazo gives such a message up instead of retrying it.
+- There are no slash commands.
+
+#### Verify the setup
+
+1. Connect a server you are in with **Add Discord server**. The bot should join the server.
+2. In Discord, open a direct message with the bot. In Rakazo, choose **Link DMs** next to Discord
+   and send the code there. The bot should confirm the link and then answer a message.
+3. Mention the bot in a channel of that server. The answer should arrive in the channel, from the
+   connection's bot. Start a thread on a message and mention the bot there; the answer should stay
+   in the thread. Set the conversation to **Listen** and write without a mention.
+4. Disconnect the server. The bot should leave it.
+
+#### Troubleshooting
+
+- **Nothing arrives, not even direct messages**: check that **Message Content Intent** is on and
+  that `DISCORD_BOT_TOKEN` is the current token. A reset, by you or by Discord after too many
+  connections, ends the old one. After fixing it, restart the API instead of waiting for its next
+  attempt.
+- **Direct messages are answered, a channel is not**: nobody connected the server, the bot may not
+  view or send messages in that channel, or the conversation is set to **Mentions only** and nobody
+  mentioned the bot.
+- **A direct message gets no answer**: the person has not linked their direct messages, or no
+  longer shares a server with the bot.
+- **No Add Discord server in Messaging settings**: `DISCORD_CLIENT_SECRET` is not set on the API, or
+  the API has not restarted since.
+- **Discord shows an error instead of its server picker**: the redirect is not registered exactly
+  as above, or **Public Bot** is off and the person is not the application's owner.
+- **Could not connect after Discord's page**: someone else already holds that server, the person
+  cancelled on Discord's page, or more than 10 minutes passed after choosing
+  **Add Discord server**.
+- **One message got no answer during a deploy**: it was sent while no API instance held the
+  connection. Send it again.
+- **The bot left a server**: someone disconnected it in Rakazo, or deleted the bot that answered
+  it. Connect the server again.
 
 ## Cloud coding agents
 
