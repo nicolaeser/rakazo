@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Inbound from "./messaging-inbound.js";
 import type { MessagingInboundDeps } from "./messaging-inbound.js";
 import type { TeamChatBridge } from "./team-chat-bridge.js";
-import { createTeamChatInboundHandler } from "./team-chat-inbound.js";
+import { createTeamChatInboundHandler, receiveWorkspaceDirect } from "./team-chat-inbound.js";
 
 const routing = vi.hoisted(() => ({ canWake: true, wake: vi.fn() }));
 
@@ -152,5 +152,19 @@ describe("TeamChat routine routing", () => {
     expect(routing.wake).not.toHaveBeenCalled();
     expect(chat.teamChat.routeToAgent).not.toHaveBeenCalled();
     expect(chat.teamChat.drop).not.toHaveBeenCalled();
+  });
+});
+
+describe("a workspace's direct message", () => {
+  it("goes straight to the agent, asking no routine even of a sender who could wake one", async () => {
+    const chat = setup();
+    const direct = event({ isDirect: true, channelName: null, kind: undefined });
+
+    await receiveWorkspaceDirect(chat.bridge as unknown as TeamChatBridge, direct);
+
+    expect(chat.bridge.receive).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ eventId: "100.1", kind: "direct" }),
+    );
+    expect(routing.wake).not.toHaveBeenCalled();
   });
 });
