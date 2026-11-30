@@ -129,12 +129,12 @@ message was in. Channels of a server nobody connected get no answer, even when t
 server.
 
 Who holds a server, a server admin taking it over, and **Change bot** in the menu on its row work as
-for a [Teams organization](#microsoft-teams). To take a server over, a server admin also needs
-Discord to let them add the bot there. Discord has no **Answer unlinked DMs**, because its direct
-messages name no server. **Disconnect** gives the server up, and the bot then leaves it; to use it
-there again, connect the server again. A takeover or a bot change leaves the bot in the server.
-Direct messages people linked stay linked, and reach the bot while they share another server with
-it.
+for a [Teams organization](#microsoft-teams); neither a takeover nor a bot change takes the bot out
+of the server. To take a server over, a server admin also needs Discord to let them add the bot
+there. **Disconnect** gives the server up, and the bot then leaves it; to use it there again,
+connect the server again. Direct messages people linked stay linked, and reach the bot while they
+share another server with it. Discord has no **Answer unlinked DMs**, because its direct messages
+name no server.
 
 Teammates only need to mention the bot. To message a bot of their own, each links their own direct
 messages as above. The bot uses its memory and notes only for your own messages, once you have
