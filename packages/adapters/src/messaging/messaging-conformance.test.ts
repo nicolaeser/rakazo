@@ -29,6 +29,8 @@ const fixtures = {
       TEAMS_APP_ID: "00000000-0000-4000-8000-000000000001",
       TEAMS_APP_PASSWORD: "teams-secret",
       TEAMS_APP_TENANT_ID: "00000000-0000-4000-8000-000000000002",
+      TEAMS_APP_TYPE: "MultiTenant",
+      TEAMS_WORKSPACE_INSTALL: "true",
     },
   },
   whatsapp: {
