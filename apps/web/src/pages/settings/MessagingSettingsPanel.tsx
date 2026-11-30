@@ -8,6 +8,7 @@ import type {
 } from "@rakazo/contracts";
 import {
   abortableDelay,
+  connectableChatApps,
   createMessagingLinkGuard,
   isRetryableError,
   messagingChatApps,
@@ -281,11 +282,12 @@ export function MessagingSettingsPanel() {
   const slackInstallations = installationStatus.installations.filter(
     (installation) => installation.provider === "slack",
   );
+  const connectable = connectableChatApps(installationStatus);
   const { installable, installProviders, linkProviders, otherIdentities } = messagingChatApps({
     providers: (status?.providers ?? []).filter(
       (provider) => provider !== "slack" || installationsQuery.isSuccess,
     ),
-    installAvailable: installationsQuery.isSuccess && installationStatus.available,
+    connectable: installationsQuery.isSuccess ? connectable : [],
     installations: slackInstallations,
     identities,
   });
@@ -297,7 +299,7 @@ export function MessagingSettingsPanel() {
     identities.filter((identity) => identity.provider === provider);
   // A teammate's workspace: DMs link to a bot of the member's own choosing.
   const memberLink =
-    Boolean(installationStatus.personalLinkAvailable) &&
+    connectable.some((app) => app.provider === "slack" && app.personalLinkAvailable) &&
     Boolean(status?.providers.includes("slack"));
   const { invites, connectionRequests } = messagingRequests({ status, channels, connections });
   const joinedChannels = channels.filter((channel) => channel.status === "approved");

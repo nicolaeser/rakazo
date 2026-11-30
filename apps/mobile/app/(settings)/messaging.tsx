@@ -9,6 +9,7 @@ import type {
   MessagingStatus,
 } from "@rakazo/contracts";
 import {
+  connectableChatApps,
   createMessagingLinkGuard,
   messagingChatApps,
   messagingProviderName,
@@ -202,9 +203,10 @@ export default function MessagingSettings() {
   const slackInstallations = installations.installations.filter(
     (installation) => installation.provider === "slack",
   );
+  const connectable = connectableChatApps(installations);
   const { installable, installProviders, linkProviders, otherIdentities } = messagingChatApps({
     providers: status?.enabled ? status.providers : [],
-    installAvailable: installations.available,
+    connectable,
     installations: slackInstallations,
     identities,
   });
@@ -216,7 +218,8 @@ export default function MessagingSettings() {
     identities.filter((identity) => identity.provider === provider);
   // A teammate's workspace: DMs link to a bot of the member's own choosing.
   const memberLink =
-    Boolean(installations.personalLinkAvailable) && Boolean(status?.providers.includes("slack"));
+    connectable.some((app) => app.provider === "slack" && app.personalLinkAvailable) &&
+    Boolean(status?.providers.includes("slack"));
 
   function installSlack() {
     act(async (send) => {

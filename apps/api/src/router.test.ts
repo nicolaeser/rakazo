@@ -1087,6 +1087,57 @@ describe("adapter refusals answered by type", () => {
     });
   });
 
+  describe("chat apps that connect workspaces", () => {
+    const slack = { provider: "slack", directMessages: "workspace", personalLinkAvailable: true };
+    const teams = { provider: "teams", directMessages: "personal", personalLinkAvailable: true };
+    const status = async (providers: unknown[]) => {
+      const response = await call(
+        {
+          prisma: {},
+          messagingInstallations: {
+            list: vi.fn().mockResolvedValue([]),
+            status: vi.fn().mockResolvedValue(providers),
+          },
+        } as unknown as RouterDeps,
+        "messaging/installations/list",
+        undefined,
+      );
+      return ((await response.json()) as { json: unknown }).json;
+    };
+
+    it("tells a client that knows one app about that app, and a newer one about them all", async () => {
+      expect(await status([slack, teams])).toEqual({
+        available: true,
+        personalLinkAvailable: true,
+        providers: [slack, teams],
+        installations: [],
+      });
+    });
+
+    it("offers a client that knows one app nothing when only another connects workspaces", async () => {
+      expect(await status([teams])).toEqual({
+        available: false,
+        personalLinkAvailable: false,
+        providers: [teams],
+        installations: [],
+      });
+    });
+
+    it("starts a connection for a client that names no chat app, and for one that does", async () => {
+      const start = vi.fn().mockResolvedValue("https://signin.example.test/");
+      const deps = { prisma: {}, messagingInstallations: { start } } as unknown as RouterDeps;
+
+      const older = await call(deps, "messaging/installations/start", {});
+      await call(deps, "messaging/installations/start", { provider: "teams", botId: "bot-1" });
+
+      expect(await older.json()).toEqual({ json: { url: "https://signin.example.test/" } });
+      expect(start.mock.calls.map(([, input]) => input)).toEqual([
+        {},
+        { provider: "teams", botId: "bot-1" },
+      ]);
+    });
+  });
+
   describe("linking a chat identity to a bot", () => {
     const link = (failure: Error) =>
       call(

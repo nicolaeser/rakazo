@@ -1,0 +1,119 @@
+import type { MessagingInboundMessage } from "@rakazo/adapter-kit";
+import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
+import type {
+  Actor,
+  MessagingConnectableProvider,
+  MessagingInstallationSummary,
+} from "@rakazo/contracts";
+import { ClientError } from "@rakazo/core";
+import type { PrismaClient } from "@rakazo/db";
+import { runAsSystem } from "@rakazo/db";
+import { credentialDigest } from "../secrets/credential-digest.js";
+import { installationRoomKey } from "./installation-room-key.js";
+import type { MessagingInstallations } from "./messaging-installations.js";
+
+export type MessagingWorkspaceProvider = {
+  installations: MessagingInstallations;
+  /**
+   * True when the deployment's one registration serves every workspace: a connection then holds no
+   * credential of its own, only who answers the workspace's rooms, and its messages stay on the
+   * deployment's surface. Otherwise each workspace installs the app with its own credential and
+   * is served on its own surface.
+   */
+  sharedCredential: boolean;
+};
+
+/** The workspaces people connected, across every chat app that connects one. */
+export class MessagingWorkspaces {
+  /** `providers` in the order they are offered; the first answers a request that names none. */
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly providers: readonly MessagingWorkspaceProvider[],
+  ) {}
+
+  /** The chat apps whose workspaces connect here, and how each one's direct messages reach a bot. */
+  connectable(): Array<Pick<MessagingConnectableProvider, "provider" | "directMessages">> {
+    return this.providers.map(({ installations, sharedCredential }) => ({
+      provider: installations.provider.provider,
+      directMessages: sharedCredential ? "personal" : "workspace",
+    }));
+  }
+
+  /** `connectable`, with whether this person can link their own direct messages on each. */
+  status(actor: Actor): Promise<MessagingConnectableProvider[]> {
+    return Promise.all(
+      this.providers.map(async ({ installations, sharedCredential }) => ({
+        provider: installations.provider.provider,
+        directMessages: sharedCredential ? ("personal" as const) : ("workspace" as const),
+        // Personal direct messages link with a code whether or not a workspace is connected.
+        personalLinkAvailable:
+          sharedCredential || (await installations.canLinkPersonalMessages(actor)),
+      })),
+    );
+  }
+
+  async list(actor: Actor): Promise<MessagingInstallationSummary[]> {
+    const lists = await Promise.all(
+      this.providers.map(({ installations }) => installations.list(actor)),
+    );
+    return lists.flat();
+  }
+
+  /** The sign-in page of the named chat app, or of the first one when none is named. */
+  async start(actor: Actor, options: { provider?: string; botId?: string } = {}): Promise<string> {
+    const chosen = options.provider ? this.find(options.provider) : this.providers[0];
+    if (!chosen) throw new ClientError("BAD_REQUEST", "This chat app connects no workspaces here.");
+    return chosen.installations.start(actor, options.botId);
+  }
+
+  /** Finishes with the chat app the sign-in was started for; the caller never names it. */
+  async complete(actor: Actor, state: string, code: string): Promise<void> {
+    const session = await runAsSystem("find the chat app of a workspace sign-in", () =>
+      this.prisma.messagingInstallSession.findUnique({
+        where: { id: credentialDigest(state) },
+        select: { provider: true },
+      }),
+    );
+    const started = session && this.find(session.provider);
+    if (!started) throw new MessagingInstallRefusedError("Authorization expired");
+    await started.installations.complete(actor, state, code);
+  }
+
+  async remove(actor: Actor, id: string): Promise<void> {
+    for (const { installations } of this.providers) await installations.remove(actor, id);
+  }
+
+  async removeForBot(bot: { id: string; spaceId: string; userId: string }): Promise<void> {
+    for (const { installations } of this.providers) await installations.removeForBot(bot);
+  }
+
+  async isActive(id: string): Promise<boolean> {
+    for (const { installations } of this.providers)
+      if (await installations.isActive(id)) return true;
+    return false;
+  }
+
+  /**
+   * A room message of a workspace connected on the deployment's own registration, addressed to
+   * that connection's bot as an installed workspace's surface addresses its own. Its sender,
+   * handle and thread stay as the deployment's surface gave them. Null for any other message.
+   */
+  async routeRoom(event: MessagingInboundMessage): Promise<MessagingInboundMessage | null> {
+    if (event.isDirect || !event.workspaceId || event.installationBotId) return null;
+    const served = this.find(event.provider);
+    if (!served?.sharedCredential) return null;
+    const connection = await served.installations.activeWorkspace(event.workspaceId);
+    if (!connection) return null;
+    return {
+      ...event,
+      installationId: connection.id,
+      installationSpaceId: connection.spaceId,
+      installationBotId: connection.botId,
+      conversationKey: installationRoomKey(connection.id, event.conversationKey ?? event.threadId),
+    };
+  }
+
+  private find(provider: string): MessagingWorkspaceProvider | undefined {
+    return this.providers.find(({ installations }) => installations.provider.provider === provider);
+  }
+}

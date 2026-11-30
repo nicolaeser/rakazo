@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
-import { ClientError, displayName } from "@rakazo/core";
+import { ClientError, displayName, LEGACY_INSTALL_PROVIDER } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import {
   crossSpaceCommunicationAllowed,
@@ -19,16 +19,28 @@ export function messagingRoutes(ctx: RouterContext) {
       installations: {
         list: authed.messaging.installations.list.handler(async ({ context }) => {
           if (!deps.messagingInstallations)
-            return { available: false, installations: [], personalLinkAvailable: false };
-          const [installations, personalLinkAvailable] = await Promise.all([
+            return {
+              available: false,
+              installations: [],
+              personalLinkAvailable: false,
+              providers: [],
+            };
+          const [installations, providers] = await Promise.all([
             deps.messagingInstallations.list(context.actor),
-            deps.messagingInstallations.canLinkPersonalMessages(context.actor),
+            deps.messagingInstallations.status(context.actor),
           ]);
-          return { available: true, installations, personalLinkAvailable };
+          // compat-shim(after v0.16.0): clients from before `providers` know one app.
+          const legacy = providers.find(({ provider }) => provider === LEGACY_INSTALL_PROVIDER);
+          return {
+            available: Boolean(legacy),
+            personalLinkAvailable: legacy?.personalLinkAvailable ?? false,
+            providers,
+            installations,
+          };
         }),
         start: authed.messaging.installations.start.handler(async ({ context, input }) => {
           if (!deps.messagingInstallations) throw new ORPCError("BAD_REQUEST");
-          return { url: await deps.messagingInstallations.start(context.actor, input.botId) };
+          return { url: await deps.messagingInstallations.start(context.actor, input) };
         }),
         complete: authed.messaging.installations.complete.handler(async ({ context, input }) => {
           if (!deps.messagingInstallations) throw new ORPCError("BAD_REQUEST");
@@ -125,7 +137,7 @@ export function messagingRoutes(ctx: RouterContext) {
           // the link elsewhere would silently drop them.
           if (identity.installationId && identity.spaceId !== context.actor.spaceId) {
             throw new ORPCError("BAD_REQUEST", {
-              message: "Pick a bot in the space this Slack workspace is connected to.",
+              message: "Pick a bot in the space this workspace is connected to.",
             });
           }
           const bot = await deps.prisma.bot.findFirst({

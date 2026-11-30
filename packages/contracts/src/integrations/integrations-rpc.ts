@@ -268,8 +268,13 @@ export const integrationsRpc = {
   messaging: {
     installations: {
       list: oc.output(MessagingInstallationsStatusSchema),
-      /** Without a bot, the workspace answers as the first bot in the user's default space. */
-      start: oc.input(z.object({ botId: Id.optional() })).output(z.object({ url: z.string() })),
+      /**
+       * Without a bot, the workspace answers as the first bot in the user's default space. Without
+       * a provider, the first chat app that connects workspaces here is used.
+       */
+      start: oc
+        .input(z.object({ botId: Id.optional(), provider: z.string().max(64).optional() }))
+        .output(z.object({ url: z.string() })),
       complete: oc
         .input(z.object({ state: z.string().max(64), code: z.string().max(4096) }))
         .output(z.object({ ok: z.literal(true) })),

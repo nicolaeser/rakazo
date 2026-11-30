@@ -7,7 +7,7 @@ import type {
   SandboxProvider,
   SecretStore,
 } from "@rakazo/adapter-kit";
-import type { MessagingDelivery, MessagingInstallations, TeamChat } from "@rakazo/adapters";
+import type { MessagingDelivery, MessagingWorkspaces, TeamChat } from "@rakazo/adapters";
 import { applyMessagingOutboundStatus, createMessagingTeamChatHistory } from "@rakazo/adapters";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import { provisionMessagingIdentity, runAsSystem } from "@rakazo/db";
@@ -54,7 +54,7 @@ export async function startMessagingRuntime({
   artifacts: ArtifactStore;
   env: AppEnv;
   messaging: MessagingSurface;
-  messagingInstallations: MessagingInstallations | undefined;
+  messagingInstallations: MessagingWorkspaces | undefined;
   delivery: MessagingDelivery;
   teamChat: TeamChat;
 }): Promise<{ stopReceiving: () => Promise<void>; stop: () => Promise<void> }> {

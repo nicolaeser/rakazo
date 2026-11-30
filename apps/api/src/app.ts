@@ -575,9 +575,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
             })
           : undefined,
       messaging,
-      isMessagingInstallationActive: messagingInstallations
-        ? (id: string) => messagingInstallations.isActive(id)
-        : undefined,
+      messagingWorkspaces: messagingInstallations,
       cloudAgent,
       userDevices: botUserDevices,
       paymentWallet,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   availableChatApps,
+  connectableChatApps,
   isAvailableChatApp,
   messagingChatApps,
   messagingConnectOptions,
@@ -41,19 +42,47 @@ describe("messaging provider labels", () => {
   });
 });
 
-it("offers Slack authorization once, including before a workspace is installed", () => {
-  expect(messagingConnectOptions(["slack", "telegram", "slack"], true)).toEqual([
+const slack = { provider: "slack", directMessages: "workspace" } as const;
+const teams = { provider: "teams", directMessages: "personal" } as const;
+
+it("offers a workspace connection once, including before a workspace is connected", () => {
+  expect(messagingConnectOptions(["slack", "telegram", "slack"], [slack])).toEqual([
     { provider: "slack", method: "install" },
     { provider: "telegram", method: "link" },
   ]);
-  expect(messagingConnectOptions([], true)).toEqual([{ provider: "slack", method: "install" }]);
-  expect(messagingConnectOptions(["slack"], false)).toEqual([
-    { provider: "slack", method: "link" },
+  expect(messagingConnectOptions([], [slack])).toEqual([{ provider: "slack", method: "install" }]);
+  expect(messagingConnectOptions(["slack"], [])).toEqual([{ provider: "slack", method: "link" }]);
+});
+
+it("offers an app whose direct messages are personal both ways", () => {
+  expect(messagingConnectOptions(["teams", "telegram"], [teams])).toEqual([
+    { provider: "teams", method: "link" },
+    { provider: "teams", method: "install" },
+    { provider: "telegram", method: "link" },
+  ]);
+  expect(availableChatApps(["teams", "telegram"], [slack, teams])).toEqual([
+    "teams",
+    "telegram",
+    "slack",
   ]);
 });
 
+it("reads the apps that connect workspaces from a status, and one app from an older server's", () => {
+  const providers = [
+    { ...slack, personalLinkAvailable: false },
+    { ...teams, personalLinkAvailable: true },
+  ];
+  // The legacy fields are ignored once the server lists its apps, even when it lists none.
+  expect(connectableChatApps({ available: true, providers })).toEqual(providers);
+  expect(connectableChatApps({ available: true, providers: [] })).toEqual([]);
+  expect(connectableChatApps({ available: true, personalLinkAvailable: true })).toEqual([
+    { ...slack, personalLinkAvailable: true },
+  ]);
+  expect(connectableChatApps({ available: false })).toEqual([]);
+});
+
 it("recognizes a catalog app that is also a chat app people can connect here", () => {
-  const chatApps = availableChatApps(["telegram"], true);
+  const chatApps = availableChatApps(["telegram"], [slack]);
   expect(chatApps).toEqual(["telegram", "slack"]);
   expect(isAvailableChatApp({ name: "Slack", slug: "SLACK" }, chatApps)).toBe(true);
   expect(isAvailableChatApp({ name: "Telegram Bot", slug: "telegram" }, chatApps)).toBe(true);
@@ -66,7 +95,7 @@ describe("messaging chat apps", () => {
   it("lists an app with saved workspaces once, beside them, even when it also links with a code", () => {
     const apps = messagingChatApps({
       providers: ["slack", "telegram"],
-      installAvailable: false,
+      connectable: [],
       installations: [{ provider: "slack" }],
       identities: [{ provider: "telegram" }, { provider: "slack" }, { provider: "signal" }],
     });
@@ -75,10 +104,23 @@ describe("messaging chat apps", () => {
     expect(apps.otherIdentities).toEqual([{ provider: "signal" }]);
   });
 
+  it("lists an app whose direct messages are personal with its workspaces and with the linked apps", () => {
+    const apps = messagingChatApps({
+      providers: ["slack", "teams"],
+      connectable: [slack, teams],
+      installations: [{ provider: "teams" }],
+      identities: [{ provider: "teams" }],
+    });
+    expect(apps.installable).toEqual(["slack", "teams"]);
+    expect(apps.installProviders).toEqual(["slack", "teams"]);
+    expect(apps.linkProviders).toEqual(["teams"]);
+    expect(apps.otherIdentities).toEqual([]);
+  });
+
   it("keeps accounts on apps no longer offered", () => {
     const apps = messagingChatApps({
       providers: ["telegram"],
-      installAvailable: false,
+      connectable: [],
       installations: [],
       identities: [{ provider: "slack" }],
     });
