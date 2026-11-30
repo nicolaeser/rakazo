@@ -446,7 +446,7 @@ and [app setup policies](https://learn.microsoft.com/en-us/microsoftteams/teams-
 
 - Replies are sent as Markdown and split into several messages when long. A part the Teams
   adapter would render larger than 28 KB is sent as the text the bot wrote, still Markdown, and
-  the API logs `sending a Teams reply as literal text`.
+  the API or worker that sent it logs `sending a Teams reply as literal text`.
 - In a channel the bot replies in the thread of the message it answers. Group chats have no reply
   threads, so replies there are new messages in the chat.
 - Personal and group chats show a typing indicator; channels show none.
