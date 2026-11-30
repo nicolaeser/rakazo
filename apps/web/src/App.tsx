@@ -37,9 +37,9 @@ import {
 } from "./lib/auth/session-gate";
 import {
   MCP_OAUTH_CALLBACK_PATH,
+  MESSAGING_INSTALL_CALLBACK_PATH,
   newAccountDestination,
   PAGE_APP_SPACE_ID,
-  SLACK_INSTALL_CALLBACK_PATH,
   signInNext,
 } from "./lib/auth/sign-in-next";
 import { syncLogOutFailure } from "./lib/auth/sign-out";
@@ -58,7 +58,7 @@ import { rpc } from "./lib/query/rpc";
 import { IntegrationCallbackPage } from "./pages/integrations/IntegrationCallback";
 import { IntegrationSetupPage } from "./pages/integrations/IntegrationSetup";
 import { McpOAuthCallbackPage } from "./pages/integrations/McpOAuthCallback";
-import { SlackInstallCallbackPage } from "./pages/integrations/SlackInstallCallback";
+import { MessagingInstallCallbackPage } from "./pages/integrations/MessagingInstallCallback";
 import { SharedPagePage } from "./pages/SharedPage";
 import { ShellPage } from "./pages/Shell";
 import { ComputerSignInCallbackPage } from "./pages/settings/ComputerSignInCallback";
@@ -354,10 +354,10 @@ function SessionApp() {
                 }
               />
               <Route
-                path={SLACK_INSTALL_CALLBACK_PATH}
+                path={MESSAGING_INSTALL_CALLBACK_PATH}
                 element={
                   user ? (
-                    <SlackInstallCallbackPage />
+                    <MessagingInstallCallbackPage />
                   ) : (
                     <Navigate
                       to={`/sign-in?next=${encodeURIComponent(pathname + search)}`}

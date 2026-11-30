@@ -155,6 +155,7 @@ import { pluginSubmissionRoutes } from "./integrations/plugin-submissions.js";
 import { mountMeetingCalendarHttp } from "./meetings/calendar/calendar-routes.js";
 import { createMeetingAnswers } from "./meetings/meeting-answers.js";
 import { mountMeetingWebhook } from "./meetings/meeting-routes.js";
+import { mountMessagingInstallCallback } from "./messaging/messaging-install-callback.js";
 import { startMessagingRuntime } from "./messaging/messaging-runtime.js";
 import { settleWithTimeout } from "./messaging/team-chat-startup.js";
 import { recordSignInEnded } from "./models/model-connect-analytics.js";
@@ -858,14 +859,11 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       trustedOrigin: (origin) => isTrustedOrigin(origin, env),
     });
   }
-  if (messagingInstallations) {
-    // Slack's registered redirect; the signed-in app finishes it so only the installer can.
-    app.get("/api/v1/messaging/install/slack/callback", (c) => {
-      const target = new URL("/messaging/slack/callback", env.webOrigin);
-      target.search = new URL(c.req.url).search;
-      return c.redirect(target.toString());
+  if (messagingInstallations)
+    mountMessagingInstallCallback(app, {
+      connectable: messagingInstallations.connectable().map(({ provider }) => provider),
+      webOrigin: env.webOrigin,
     });
-  }
   mountRpcRoute(app, router, requestSession, env);
   mountBotAccess(app, { ...routerDeps, router, encryptionKey: env.encryptionKey }, mcpAuth);
   mountAccountExportRoute(app, { prisma, auth, artifacts, home });

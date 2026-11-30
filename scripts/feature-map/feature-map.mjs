@@ -554,7 +554,7 @@ export const areas = [
       {
         id: "oauth-returns",
         name: "Sign-in returns for tool servers and messaging installs",
-        web: ["MCP_OAUTH_CALLBACK_PATH", "BOT_MCP_CONSENT_PATH", "SLACK_INSTALL_CALLBACK_PATH"],
+        web: ["MCP_OAUTH_CALLBACK_PATH", "BOT_MCP_CONSENT_PATH", "MESSAGING_INSTALL_CALLBACK_PATH"],
         mobile: ["+native-intent"],
         exact: [],
         status: "n/a",
