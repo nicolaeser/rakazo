@@ -278,6 +278,7 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
       events: createThreadEvents(db.prisma),
       jobs,
       artifacts: { get: vi.fn() },
+      answersRoom: (room) => workspaces.answersRoom(room),
     });
     connectionId = await connect(owner, tenant);
   });
@@ -296,13 +297,14 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
   });
 
   /** The person signs in with Microsoft to `organization` and connects it to their bot. */
+  const actorOf = (who: Person): Actor => ({
+    spaceId: who.spaceId,
+    userId: who.userId,
+    email: "fake@example.test",
+    isDeploymentOwner: false,
+  });
   async function connect(who: Person, organization: string) {
-    const actor: Actor = {
-      spaceId: who.spaceId,
-      userId: who.userId,
-      email: "fake@example.test",
-      isDeploymentOwner: false,
-    };
+    const actor = actorOf(who);
     const url = await runAsTenant(actor, () =>
       workspaces.start(actor, { provider: "teams", botId: who.botId }),
     );
@@ -438,6 +440,23 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
       }),
     ).toBe(0);
     expect(posted).toEqual([]);
+  });
+
+  it("posts nothing more in an organization's room once it disconnects, not even an answer already under way", async () => {
+    const organization = randomUUID();
+    const channel = `19:fake-${randomUUID()}@thread.tacv2`;
+    const post = await runtime();
+    const connection = await connect(member, organization);
+    const asked = await post(channelPost(organization, channel));
+
+    await workspaces.remove(actorOf(member), connection);
+    await answer(asked, "Too late.");
+    await post(channelPost(organization, channel));
+
+    expect(posted).toEqual([]);
+    expect(await rooms(organization, channel)).toMatchObject([
+      { messages: [{ providerEventId: asked, status: "delivered" }] },
+    ]);
   });
 
   it("answers as the deployment's team-chat bot in the registration's own organization only", async () => {

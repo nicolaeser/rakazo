@@ -264,4 +264,20 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
     });
     expect([await row("slack"), await row("teams")]).toEqual([null, null]);
   });
+
+  it("takes no answer for a room of an organization that disconnected, and refuses no other room", async () => {
+    await connect(0, "teams");
+    const { id } = (await row("teams"))!;
+    const answers = (provider: string, externalKey: string) =>
+      workspaces.answersRoom({ provider, externalKey });
+    expect(await answers("teams", `${id}:19:fake-room@thread.tacv2`)).toBe(true);
+
+    await workspaces.remove(actors[0]!, id);
+
+    expect(await answers("teams", `${id}:19:fake-room@thread.tacv2`)).toBe(false);
+    // A room of the deployment's own team-chat bot is filed under no connection.
+    expect(await answers("teams", "19:fake-room@thread.tacv2")).toBe(true);
+    // A workspace with its own credential is refused by its own surface, never here.
+    expect(await answers("slack", `${id}:C-fake`)).toBe(true);
+  });
 });

@@ -172,7 +172,12 @@ export interface MessagingDeliveryDeps {
   outage?: DatabaseOutage;
   /** The web app's origin, so an ask sent to a chat app links to its bot's chat and a page to itself. */
   webOrigin?: string | undefined;
+  /** Whether a team room still takes answers; one whose workspace disconnected does not. */
+  answersRoom?: ((room: TeamRoom) => Promise<boolean>) | undefined;
 }
+
+type TeamRoom = { provider: string; externalKey: string; conversationId: string };
+const TEAM_ROOM = { provider: true, externalKey: true, conversationId: true } as const;
 
 type IdentityRow = {
   id: string;
@@ -340,7 +345,7 @@ export class MessagingDelivery {
                 where: { runId: origin.id },
                 select: {
                   replyThreadId: true,
-                  externalConversation: { select: { provider: true, conversationId: true } },
+                  externalConversation: { select: TEAM_ROOM },
                 },
               });
               if (external) {
@@ -1237,10 +1242,12 @@ export class MessagingDelivery {
       id: string;
       kind: string;
       replyThreadId: string | null;
-      externalConversation: { provider: string; conversationId: string };
+      externalConversation: TeamRoom;
     };
   }): Promise<OutboundLane | undefined> {
     const message = run.externalMessage;
+    // Asked a workspace that disconnected while the run worked: the message settles unanswered.
+    const answered = await this.answersRoom(message.externalConversation);
     const lane = {
       identityId: null,
       threadId: resolveMessagingThreadId(
@@ -1250,7 +1257,7 @@ export class MessagingDelivery {
       ),
     };
     const reply =
-      run.status === "completed"
+      answered && run.status === "completed"
         ? await this.deps.prisma.message.findFirst({
             where: { runId: run.id, role: "bot" },
             orderBy: { seq: "desc" },
@@ -1258,8 +1265,9 @@ export class MessagingDelivery {
           })
         : null;
     const ambient = message.kind === "ambient";
-    const body =
-      run.status === "completed"
+    const body = !answered
+      ? ""
+      : run.status === "completed"
         ? await this.teamChatReplyText(reply, run, message.externalConversation.provider, ambient)
         : ambient
           ? ""
@@ -1299,13 +1307,10 @@ export class MessagingDelivery {
       sourceMessageId: string | null;
       bot: { name: string };
     },
-    externalOrigin?: {
-      replyThreadId: string | null;
-      externalConversation: { provider: string; conversationId: string };
-    },
+    externalOrigin?: { replyThreadId: string | null; externalConversation: TeamRoom },
   ): Promise<OutboundLane | undefined> {
     const origin = externalOrigin ?? (await this.findExternalOrigin(run.sourceMessageId));
-    if (!origin) return undefined;
+    if (!origin || !(await this.answersRoom(origin.externalConversation))) return undefined;
     const reply =
       run.status === "completed"
         ? await this.deps.prisma.message.findFirst({
@@ -1391,6 +1396,10 @@ export class MessagingDelivery {
     return [pageLinksAsTitles(text, link), cards].filter(Boolean).join("\n");
   }
 
+  private async answersRoom(room: TeamRoom): Promise<boolean> {
+    return (await this.deps.answersRoom?.(room)) ?? true;
+  }
+
   private async findExternalOrigin(sourceMessageId: string | null) {
     const { prisma } = this.deps;
     let current: string | null = sourceMessageId;
@@ -1407,7 +1416,7 @@ export class MessagingDelivery {
         where: { runId: parentRunId },
         select: {
           replyThreadId: true,
-          externalConversation: { select: { provider: true, conversationId: true } },
+          externalConversation: { select: TEAM_ROOM },
         },
       });
       if (external) return external;

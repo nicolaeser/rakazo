@@ -9,7 +9,7 @@ import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { runAsSystem } from "@rakazo/db";
 import { credentialDigest } from "../secrets/credential-digest.js";
-import { installationRoomKey } from "./installation-room-key.js";
+import { installationOfRoomKey, installationRoomKey } from "./installation-room-key.js";
 import type { MessagingInstallations } from "./messaging-installations.js";
 
 export type MessagingWorkspaceProvider = {
@@ -111,6 +111,18 @@ export class MessagingWorkspaces {
       installationBotId: connection.botId,
       conversationKey: installationRoomKey(connection.id, event.conversationKey ?? event.threadId),
     };
+  }
+
+  /**
+   * Whether a room still has the connection it is filed under. Asked before an answer goes to a
+   * room on the deployment's own registration, where nothing else stops one once the connection
+   * is gone. A workspace with a credential of its own is refused by its own surface instead.
+   */
+  async answersRoom(room: { provider: string; externalKey: string }): Promise<boolean> {
+    const served = this.find(room.provider);
+    if (!served?.sharedCredential) return true;
+    const connection = installationOfRoomKey(room.externalKey);
+    return !connection || served.installations.isActive(connection);
   }
 
   private find(provider: string): MessagingWorkspaceProvider | undefined {
