@@ -31,6 +31,7 @@ import { McpCapturesLoopbackSchema, McpOAuthClientKindSchema } from "./mcp-oauth
 import {
   MessagingAgentConnectionSchema,
   MessagingChannelMembershipSchema,
+  MessagingInstallationSummarySchema,
   MessagingInstallationsStatusSchema,
   MessagingLinkedIdentitySchema,
   MessagingStatusSchema,
@@ -269,8 +270,8 @@ export const integrationsRpc = {
     installations: {
       list: oc.output(MessagingInstallationsStatusSchema),
       /**
-       * Without a bot, the workspace answers as the first bot in the user's default space. Without
-       * a provider, the first chat app that connects workspaces here is used.
+       * Without a bot, the workspace answers as the user's first bot in the open Space. Without a
+       * provider, the first chat app that connects workspaces here is used.
        */
       start: oc
         .input(z.object({ botId: Id.optional(), provider: z.string().max(64).optional() }))
@@ -279,6 +280,15 @@ export const integrationsRpc = {
         .input(z.object({ state: z.string().max(64), code: z.string().max(4096) }))
         .output(z.object({ ok: z.literal(true) })),
       remove: oc.input(z.object({ id: Id })).output(z.object({ ok: z.literal(true) })),
+      /**
+       * Moves a connection to another of its holder's bots, where it is `botChangeable`. The
+       * workspace's rooms start again with that bot, so the connection comes back under a new id.
+       */
+      setBot: oc.input(z.object({ id: Id, botId: Id })).output(MessagingInstallationSummarySchema),
+      /** Sets a connection's `answersDirectMessages`, where it has that choice. */
+      setDirectMessages: oc
+        .input(z.object({ id: Id, enabled: z.boolean() }))
+        .output(z.object({ ok: z.literal(true) })),
     },
     status: oc.output(MessagingStatusSchema),
     link: {

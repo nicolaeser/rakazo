@@ -137,6 +137,7 @@ describe("Teams messaging", () => {
         direct: true,
         groups: true,
         teamRoomsOnly: true,
+        directWorkspaces: true,
         receipt: "typing",
         files: true,
       },

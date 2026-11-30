@@ -108,17 +108,18 @@ export function installedMessaging(
   if (slack) {
     const installations = new MessagingInstallations(prisma, secrets, slack, cleanupJobs);
     messaging = new InstalledMessagingSurface(installations, slack, fallback);
-    providers.push({ installations, sharedCredential: false });
+    providers.push({ installations, sharedCredential: false, directWorkspaces: false });
   }
   // One registration serves every workspace of these, on the deployment's own surface: without
   // that surface a connection would answer nothing, so none is offered.
   for (const authorizer of [teams, discord]) {
-    if (!authorizer) continue;
-    if (!fallback?.platforms().some((platform) => platform.provider === authorizer.provider))
-      continue;
+    const platform =
+      authorizer && fallback?.platforms().find(({ provider }) => provider === authorizer.provider);
+    if (!authorizer || !platform) continue;
     providers.push({
       installations: new MessagingInstallations(prisma, secrets, authorizer, cleanupJobs),
       sharedCredential: true,
+      directWorkspaces: Boolean(platform.capabilities.directWorkspaces),
     });
   }
   return {

@@ -15,6 +15,16 @@ export const MessagingInstallationSummarySchema = z.object({
   workspaceName: z.string(),
   botId: Id,
   botName: z.string().optional(),
+  /**
+   * Whoever holds the connection can move it to another of their bots. Absent where it cannot
+   * move, and on older servers.
+   */
+  botChangeable: z.boolean().optional(),
+  /**
+   * Whether its bot also answers the direct messages of people in the workspace who linked no bot
+   * of their own. Absent where the chat app has no such choice, and on older servers.
+   */
+  answersDirectMessages: z.boolean().optional(),
 });
 export type MessagingInstallationSummary = z.infer<typeof MessagingInstallationSummarySchema>;
 /** A chat app whose workspaces people connect on this deployment. */
@@ -30,6 +40,11 @@ export const MessagingConnectableProviderSchema = z.object({
    * in this space accepts the link; always for `personal`.
    */
   personalLinkAvailable: z.boolean(),
+  /**
+   * Whether this person may connect a workspace of it from the open Space. Absent on older
+   * servers, where anyone may.
+   */
+  canConnect: z.boolean().optional(),
 });
 export type MessagingConnectableProvider = z.infer<typeof MessagingConnectableProviderSchema>;
 export const MessagingInstallationsStatusSchema = z.object({
