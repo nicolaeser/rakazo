@@ -1,15 +1,21 @@
 import type { MessagingInboundMessage } from "@rakazo/adapter-kit";
 
+/**
+ * Whether the deployment's team-chat bot answers a room message. `homeWorkspaceId` is the one
+ * workspace the message's platform has of its own, when it declares one: a room of any other
+ * workspace is not the deployment's to answer.
+ */
 export function prefersTeamChatSurface(
   event: Pick<MessagingInboundMessage, "provider" | "workspaceId" | "isDirect">,
   teamChatBotId: string | undefined | null,
+  homeWorkspaceId?: string,
 ): boolean {
+  if (event.isDirect || !teamChatBotId) return false;
+  if (homeWorkspaceId) return event.workspaceId === homeWorkspaceId;
   return (
-    !event.isDirect &&
-    Boolean(teamChatBotId) &&
-    (event.provider === "slack" ||
-      event.provider === "teamchat-emulator" ||
-      Boolean(event.workspaceId))
+    event.provider === "slack" ||
+    event.provider === "teamchat-emulator" ||
+    Boolean(event.workspaceId)
   );
 }
 

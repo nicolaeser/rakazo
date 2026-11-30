@@ -273,6 +273,7 @@ export class ChatSdkMessagingSurface implements MessagingSurface {
       ...(platform.outbound ? { outbound: platform.outbound } : {}),
       address: platform.address,
       ...(platform.replyThread ? { replyThread: platform.replyThread } : {}),
+      ...(platform.homeWorkspaceId ? { homeWorkspaceId: platform.homeWorkspaceId } : {}),
     }));
   }
 

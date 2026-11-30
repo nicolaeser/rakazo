@@ -1410,6 +1410,11 @@ export interface MessagingPlatformDescriptor {
    * `provider:room:replyThread`, the shape assumed without it.
    */
   replyThread?(threadId: string, replyThreadId: string): string;
+  /**
+   * The registration's own workspace, on a platform whose one registration also receives the
+   * rooms of other workspaces. The deployment's team-chat bot answers this workspace's rooms only.
+   */
+  homeWorkspaceId?: string;
 }
 
 /** Send into an existing conversation, addressed by its opaque thread id. */

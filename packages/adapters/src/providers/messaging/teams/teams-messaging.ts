@@ -64,6 +64,8 @@ export const teamsMessaging = defineMessagingPlatform({
         return adapter;
       }),
       replyThread: teamsReplyThread,
+      // As room messages carry it: a multi-tenant registration receives other organizations' too.
+      homeWorkspaceId: env.teamsAppTenantId.toLowerCase(),
       enrichTeamRoom: enrichTeamsRoom,
       channelName: teamsRoomName,
       acceptsAttachment: teamsShowsInline,
