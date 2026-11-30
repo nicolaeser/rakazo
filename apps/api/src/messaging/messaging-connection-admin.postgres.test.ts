@@ -32,9 +32,12 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
   /** The registration's own organization. */
   const home = randomUUID();
   const adminEmail = `fake-admin-${randomUUID()}@example.test`;
+  const secondAdminEmail = `fake-admin-${randomUUID()}@example.test`;
   let db: ReturnType<typeof createDb>;
   let system: PrismaClient;
   let handler: RPCHandler<Record<string, unknown>>;
+  /** As `handler`, for a registration whose sign-in only returns its own organization. */
+  let singleOrganization: RPCHandler<Record<string, unknown>>;
   const users: string[] = [];
   const jobs = {
     enqueue: vi.fn(async () => undefined),
@@ -65,12 +68,18 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
         ].join("."),
       });
     });
+    handler = routerFor("MultiTenant");
+    singleOrganization = routerFor(undefined);
+  });
+
+  /** The router over connections composed for one kind of registration. */
+  function routerFor(teamsAppType: string | undefined) {
     const config: WorkspaceMessagingConfig = {
       apiUrl: "https://api.example.test",
       teamsAppId: APP_ID,
       teamsAppPassword: "fake-client-secret",
       teamsAppTenantId: home,
-      teamsAppType: "MultiTenant",
+      teamsAppType,
       teamsWorkspaceInstall: "true",
     };
     const { installations } = installedMessaging(
@@ -79,16 +88,16 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
       config,
       new ChatSdkMessagingSurface(messagingPlatformsFromEnv(config)),
       jobs,
-      serverAdmins({ prisma: db.prisma, env: { adminEmails: [adminEmail] } }),
+      serverAdmins({ prisma: db.prisma, env: { adminEmails: [adminEmail, secondAdminEmail] } }),
     );
     const deps = { prisma: db.prisma, messagingInstallations: installations, env: {} };
     // As the app does, so domain errors answer with their own status.
-    handler = new RPCHandler(createRouter(deps as unknown as RouterDeps), {
+    return new RPCHandler(createRouter(deps as unknown as RouterDeps), {
       clientInterceptors: [
         onError((error, { path, signal }) => handleRpcError(error, path, signal)),
       ],
     });
-  });
+  }
 
   afterAll(async () => {
     vi.unstubAllGlobals();
@@ -99,8 +108,13 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
     await db.pool.end();
   });
 
-  async function call(actor: Actor, procedure: string, input: unknown = {}) {
-    const { response } = await handler.handle(
+  async function call(
+    actor: Actor,
+    procedure: string,
+    input: unknown = {},
+    through: RPCHandler<Record<string, unknown>> = handler,
+  ) {
+    const { response } = await through.handle(
       new Request(`http://127.0.0.1/rpc/${procedure}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -232,5 +246,25 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
     expect([answering.status, moved.status, removed.status]).toEqual([404, 404, 200]);
     expect((await status(intruder.actor)).installations).toEqual([]);
     expect(await connectionOf(organization)).toEqual(held);
+  });
+
+  it("offers a registration of one organization to a verified server admin, read in the request's own database context", async () => {
+    const owner = await person();
+    const named = await person(secondAdminEmail);
+    const offered = async (who: Person) => {
+      const { providers } = (
+        await call(who.actor, "messaging/installations/list", {}, singleOrganization)
+      ).json as MessagingInstallationsStatus;
+      const started = await call(
+        who.actor,
+        "messaging/installations/start",
+        { provider: "teams" },
+        singleOrganization,
+      );
+      return [providers?.[0]?.canConnect, started.status];
+    };
+
+    expect(await offered(owner)).toEqual([false, 403]);
+    expect(await offered(named)).toEqual([true, 200]);
   });
 });
