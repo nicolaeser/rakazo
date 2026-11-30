@@ -5,6 +5,7 @@ import type {
   MessagingInboundEvent,
   MessagingInboundMessage,
   MessagingSurface,
+  RealtimeFanout,
   SandboxProvider,
   SecretStore,
 } from "@rakazo/adapter-kit";
@@ -18,6 +19,7 @@ import { transcribeInboundVoice } from "../calls/voice.js";
 import { storeInboundAttachment } from "../content/artifacts.js";
 import type { AppEnv } from "../env.js";
 import type { InboundAttachmentStore } from "./inbound-attachments.js";
+import { holdInboundConnections } from "./inbound-connections.js";
 import { createDownloadBudget } from "./intake/download-budget.js";
 import { DOWNLOAD_BUDGET_FILES } from "./intake/limits.js";
 import { createMessagingInboundHandler } from "./messaging-inbound.js";
@@ -36,6 +38,7 @@ export async function startMessagingRuntime({
   app,
   prisma,
   events,
+  realtime,
   jobs,
   sandbox,
   secrets,
@@ -49,6 +52,8 @@ export async function startMessagingRuntime({
   app: Hono;
   prisma: PrismaClient;
   events: ThreadEvents;
+  /** Lets the next process take a held inbound connection over the moment this one lets go. */
+  realtime?: Pick<RealtimeFanout, "publish" | "subscribe">;
   jobs: Pick<JobPublisher, "enqueue" | "enqueueIn" | "cancelIn"> & JobQueueOrder;
   sandbox: SandboxProvider;
   secrets: SecretStore;
@@ -181,6 +186,13 @@ export async function startMessagingRuntime({
   };
   messaging.onInbound((event) => runAsSystem("messaging inbound", () => handleInbound(event)));
   mountMessagingWebhookRoutes(app, { messaging });
+  // A platform that receives over a connection instead of webhooks: one process of the
+  // deployment holds each, since every process that opened one would receive every message.
+  const inboundConnections = holdInboundConnections({
+    prisma,
+    connections: messaging.inboundConnections?.() ?? [],
+    realtime,
+  });
   // Start polling adapters now rather than on the first webhook or send; a second poller
   // elsewhere would fight this one for Telegram's single getUpdates slot. Bounded retries
   // cover transient startup failures, otherwise polling-only bots stay dark.
@@ -217,10 +229,13 @@ export async function startMessagingRuntime({
     // First, while the process is surely still up: the backup jobs of direct messages still
     // settling are due soon, should it be killed before `stop` hands them over.
     const handOffPrepared = inbound.prepareHandOff();
+    // Messages sent while no process holds a connection are lost, so the next one takes over now.
+    const connectionsLetGo = inboundConnections.stop();
     messagingStopped = true;
     clearMessagingRetryDelay?.();
     await messagingInitTask.catch(() => undefined);
     await messaging.stopReceiving?.();
+    await connectionsLetGo;
     await handOffPrepared;
   };
   return {
