@@ -1377,7 +1377,8 @@ export interface MessagingCapabilities {
   /**
    * Group conversations exist only as team rooms: one reaches a connected workspace's bot or the
    * deployment's team-chat bot, and is never linked person by person. A room message that reaches
-   * neither is dropped.
+   * neither is dropped. The team-chat bot answers the rooms of the platform's `homeWorkspaceId`
+   * only, so on a platform that declares none every room needs a connection.
    */
   teamRoomsOnly?: boolean;
   /**
@@ -1418,6 +1419,8 @@ export interface MessagingPlatformDescriptor {
   /**
    * The registration's own workspace, on a platform whose one registration also receives the
    * rooms of other workspaces. The deployment's team-chat bot answers this workspace's rooms only.
+   * A platform with `teamRoomsOnly` that has no workspace of its own (anyone can add its bot to
+   * theirs) declares none, and the team-chat bot then answers none of its rooms.
    */
   homeWorkspaceId?: string;
 }

@@ -104,8 +104,14 @@ export async function startMessagingRuntime({
       .filter((platform) => platform.capabilities.teamRoomsOnly)
       .map((platform) => platform.provider),
   );
-  const homeWorkspaces = new Map(
-    platforms.map((platform) => [platform.provider, platform.homeWorkspaceId]),
+  const teamChatPlatforms = new Map(
+    platforms.map((platform) => [
+      platform.provider,
+      {
+        homeWorkspaceId: platform.homeWorkspaceId,
+        teamRoomsOnly: platform.capabilities.teamRoomsOnly,
+      },
+    ]),
   );
   /**
    * Everything team chat does not take: a person's own direct messages and the groups they link.
@@ -177,7 +183,7 @@ export async function startMessagingRuntime({
     if (
       !event.installationBotId &&
       env.teamChatBotId &&
-      prefersTeamChatSurface(event, env.teamChatBotId, homeWorkspaces.get(event.provider))
+      prefersTeamChatSurface(event, env.teamChatBotId, teamChatPlatforms.get(event.provider))
     ) {
       await handleTeamChatInbound(bridgeFor(event.provider, env.teamChatBotId), event);
       return;
