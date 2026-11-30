@@ -182,9 +182,9 @@ search the public directory on demand. Each service handles its own authorizatio
 
 Messaging adapters are optional. Configure credentials for the platforms you need; users link
 their own bots from **Settings → Messaging**. See [Chat apps](./messaging-apps.md) for the supported
-direct-message and group flows. Teams, WhatsApp, Feishu/Lark, and Photon are direct-message only.
-Slack channels use workspace installations; Telegram and iMessage through Sendblue use personal
-group linking.
+direct-message and group flows. WhatsApp, Feishu/Lark, and Photon are direct-message only.
+Slack workspaces and connected Teams organizations bring their channels in as team
+conversations; Telegram and iMessage through Sendblue use personal group linking.
 
 Each platform turns on when its full set of credentials is present on the API and worker.
 Webhooks arrive at `/api/v1/messaging/webhook/<provider>`.
@@ -196,7 +196,7 @@ Webhooks arrive at `/api/v1/messaging/webhook/<provider>`.
 | Telegram                    | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET_TOKEN`; `TELEGRAM_GROUPS=off` for direct chats only                                                                                                 |
 | iMessage (Photon)           | `PHOTON_PROJECT_ID`, `PHOTON_PROJECT_SECRET`; `PHOTON_WEBHOOK_SECRET` to receive by webhook instead of the stream; more projects as `PHOTON_PROJECT_ID_<NAME>` plus `PHOTON_PROJECT_SECRET_<NAME>` |
 | Feishu/Lark                 | `LARK_APP_ID`, `LARK_APP_SECRET`, `LARK_VERIFICATION_TOKEN`; `LARK_ENCRYPT_KEY` when event encryption is on; `LARK_DOMAIN` (`feishu`, the default, or `lark`)                                      |
-| Microsoft Teams             | `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, `TEAMS_APP_TENANT_ID` (single-tenant, direct messages only)                                                                                                  |
+| Microsoft Teams             | `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, `TEAMS_APP_TENANT_ID`; optional `TEAMS_APP_TYPE`, `TEAMS_WORKSPACE_INSTALL` (see below)                                                                      |
 | Slack                       | See below                                                                                                                                                                                          |
 
 ### WhatsApp Business Cloud
@@ -217,10 +217,11 @@ An extra bot named `<NAME>` (letters and digits) uses the provider
 `telegram-<name>` and the webhook `/api/v1/messaging/webhook/telegram-<name>`; see
 [settings with names you choose](./self-host-configuration.md#settings-with-names-you-choose).
 Telegram groups use personal group linking, like iMessage: each linked member approves their own
-bot, and the per-room listening settings belong to Slack team conversations only. In BotFather
-run `/setprivacy` on the bot and choose **Disable** (or make it a group admin), or the bot only
-receives group messages that mention it. Broadcast channel posts never start runs. Multiple bots
-can run side by side, allowing one person to link a different Rakazo bot through each.
+bot, and the per-room listening settings belong to Slack and Teams team conversations only. In
+BotFather run `/setprivacy` on the bot and choose **Disable** (or make it a group admin), or the
+bot only receives group messages that mention it. Broadcast channel posts never start runs.
+Multiple bots can run side by side, allowing one person to link a different Rakazo bot through
+each.
 
 ### iMessage through Photon
 
@@ -250,43 +251,232 @@ model for that decision, set both `TEAM_CHAT_JUDGE_PROVIDER` and `TEAM_CHAT_JUDG
 
 ### Microsoft Teams
 
-This guide covers installation in the Microsoft tenant that owns the bot registration.
-Cross-company distribution has not been verified for this configuration.
+One bot registration serves the whole deployment, not one Rakazo account, space, or bot. Each
+person links their own Teams personal chat to one of their bots with a code,
+and replies use that linked conversation, including after a server restart. Channels and group
+chats are team conversations, as in a Slack workspace: someone connects their Microsoft 365
+organization from Messaging settings by signing in with Microsoft, and that organization's
+channels and group chats answer as their bot. Teams rooms are never linked person by person.
 
-1. Register an app in Microsoft Entra ID and create a client secret. Create an Azure Bot using
-   that app's **Single Tenant** identity, then enable its Microsoft Teams channel.
-2. Set `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD` (the client secret **value**), and `TEAMS_APP_TENANT_ID`
-   on the API and worker. The tenant ID is the tenant that owns the bot registration.
+Set these on the API and worker:
+
+| Setting                   | Value                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------- |
+| `TEAMS_APP_ID`            | The app registration's **Application (client) ID**                                          |
+| `TEAMS_APP_PASSWORD`      | The client secret's **Value**                                                               |
+| `TEAMS_APP_TENANT_ID`     | The **Directory (tenant) ID** that owns the registration, for either app type               |
+| `TEAMS_APP_TYPE`          | `SingleTenant` (the default) or `MultiTenant`, in any case; another value stops startup     |
+| `TEAMS_WORKSPACE_INSTALL` | `true` lets people connect organizations; startup then fails without `API_URL` or the above |
+
+#### Register the bot
+
+1. In the Microsoft Entra admin center, register an app for **Single tenant only** and create a
+   client secret. Create an Azure Bot that uses this registration as its **Single Tenant**
+   identity, then enable the bot's Microsoft Teams channel.
+2. Set `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, and `TEAMS_APP_TENANT_ID` on the API and worker.
 3. Set the bot's messaging endpoint to
    `https://your-domain.example/api/v1/messaging/webhook/teams`. It must be publicly reachable over
    HTTPS. Microsoft JWT verification remains enabled.
-4. In Developer Portal for Teams, create a Teams app with the existing bot's app ID and the
-   `personal` scope. Include the app's icons, website, privacy policy, and terms, then validate
-   and download the app package.
+4. Build the [app package](#teams-app-package) and check it in Developer Portal for Teams under
+   **Publish → App validation**.
 5. Have a Microsoft 365 administrator upload the package to the organization's Teams app catalog
    and allow the app for its intended users. Install that catalog app in Teams and open its
    personal chat.
-6. In Rakazo, pick a bot under **Settings → Messaging**, choose `teams`, and send the code in a
-   direct message to the Teams app within 10 minutes.
+6. In Rakazo, choose **Connect** next to Microsoft Teams under **Settings → Messaging**, pick a
+   bot, and send the code in a direct message to the Teams app within 10 minutes.
 
-One server registration serves individually linked users; it does not bind the deployment to one
-Rakazo account, space, or bot. Replies use each user's linked conversation, including after a
-server restart. Teams channels, group chats, and starting a new DM by user address are not
-supported. No Microsoft Graph history permissions are needed.
+Until organizations can connect, the bot answers personal chats only, and rooms only through
+`TEAM_CHAT_BOT_ID` (below).
+
+#### Connect organizations
+
+The sign-in reuses the bot's app registration and client secret; no second app or secret is
+needed.
+
+1. In the app registration, open **Authentication**, select **Add Redirect URI**, choose **Web**,
+   and enter `https://your-domain.example/api/v1/messaging/install/teams/callback` using your
+   public API origin (`API_URL`). See Microsoft's
+   [redirect URI guide](https://learn.microsoft.com/en-us/entra/identity-platform/how-to-add-redirect-uri).
+2. Under **API permissions**, make sure the Microsoft Graph delegated permissions `openid`,
+   `profile`, and `User.Read` are listed. A new registration already has `User.Read`.
+3. Set `TEAMS_WORKSPACE_INSTALL=true` and `API_URL` on the API and worker, then restart both. In
+   single-tenant mode `TEAMS_APP_TENANT_ID` must be the tenant's GUID, not a domain name.
+
+A person then connects from **Settings → Messaging** by signing in with a Microsoft work or school
+account. The organization they sign in to answers as one of their bots, in that bot's space. Any
+member who can sign in can connect it. The first one holds it: anyone else is refused, and the
+holder can reconnect only with the same bot and space. The connection lasts while its owner stays
+a member of that space and the bot stays active. When the owner disconnects it, the organization's
+channels and group chats are no longer answered; personal chats that members linked keep working.
+
+The connection is named after the organization's display name, read from Microsoft Graph with the
+sign-in's `User.Read` access. When that read fails, it is named after the signed-in account's
+domain, or "Microsoft Teams".
+
+A channel or group chat message from an organization nobody connected is dropped without a reply,
+and the API logs `messaging inbound dropped` with the reason `room of no connected workspace`.
+When `TEAM_CHAT_BOT_ID` is set, that bot answers those rooms instead, for every organization where
+the app is installed. A connected organization's rooms still go to its own bot.
+
+#### Single-tenant or multi-tenant
+
+With `TEAMS_APP_TYPE` unset or `SingleTenant`, only the organization that owns the registration
+can sign in and connect. Microsoft stopped creating multi-tenant Azure Bots after July 31, 2025,
+so a bot created since then is single-tenant, or a managed identity, which Rakazo does not
+support (see [Azure Bot app types](https://learn.microsoft.com/en-us/azure/bot-service/abs-quickstart)).
+
+`MultiTenant` requests the bot's tokens as a multi-tenant bot and accepts a sign-in from any
+Microsoft Entra organization; personal Microsoft accounts cannot connect. It needs an Azure Bot
+created as multi-tenant before that date, with an app registration whose supported account types
+are **Multiple Entra ID tenants**.
+
+Each other organization also has to install the app. Microsoft documents that a custom app's
+`webApplicationInfo.id` must be registered in the organization that uploads it
+([RSC declarations](https://learn.microsoft.com/en-us/microsoftteams/platform/graph-api/rsc/declare-resource-specific-consent-requirements)),
+so another organization may need the package without `webApplicationInfo` and `authorization`, in
+which case its rooms deliver mentions only. Depending on its
+[user consent settings](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/configure-user-consent),
+an administrator there may also need to approve the sign-in.
+
+#### Teams app package
+
+The package is a zip with `manifest.json`, `color.png`, and `outline.png` at its root. This
+manifest uses [schema](https://learn.microsoft.com/en-us/microsoft-365/extensibility/schema/)
+version 1.31. It also passes the 1.25 schema, so you can lower `$schema` and `manifestVersion` if
+your tools do not accept 1.31 yet.
+
+```json
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.31/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.31",
+  "version": "1.0.0",
+  "id": "00000000-0000-0000-0000-000000000001",
+  "developer": {
+    "name": "Example Org",
+    "websiteUrl": "https://your-domain.example",
+    "privacyUrl": "https://your-domain.example/privacy",
+    "termsOfUseUrl": "https://your-domain.example/terms"
+  },
+  "name": {
+    "short": "Rakazo",
+    "full": "Rakazo"
+  },
+  "description": {
+    "short": "Talk to your Rakazo bots in Teams.",
+    "full": "Message your own Rakazo bot in a personal chat, or mention a connected organization's bot in a channel or group chat. In a conversation set to listen, the bot reads every message there to decide when to reply."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#FFFFFF",
+  "bots": [
+    {
+      "botId": "00000000-0000-0000-0000-000000000002",
+      "scopes": ["personal", "team", "groupChat"],
+      "supportsFiles": true
+    }
+  ],
+  "validDomains": ["your-domain.example"],
+  "webApplicationInfo": {
+    "id": "00000000-0000-0000-0000-000000000002"
+  },
+  "authorization": {
+    "permissions": {
+      "resourceSpecific": [
+        { "name": "ChannelMessage.Read.Group", "type": "Application" },
+        { "name": "ChatMessage.Read.Chat", "type": "Application" }
+      ]
+    }
+  }
+}
+```
+
+Replace:
+
+- `id`: a new GUID of your own for the Teams app. Keep it for later versions.
+- `botId` and `webApplicationInfo.id`: your `TEAMS_APP_ID`.
+- `developer`, `name`, and `description`: your own. The three developer URLs must open your
+  website, privacy policy, and terms of use.
+- `validDomains`: your public host. The app has no tabs, so Teams loads nothing from it.
+- `version`: raise it whenever you upload a changed manifest.
+- `color.png`: a 192 by 192 pixel full-color PNG. `outline.png`: a 32 by 32 pixel PNG, white on a
+  transparent background.
+
+What the manifest turns on:
+
+- The `team` and `groupChat` scopes let people add the app to a team or a group chat. A package
+  made for direct messages has only `personal`; upload this one as a new version. Personal chats
+  already linked keep working.
+- `ChannelMessage.Read.Group` and `ChatMessage.Read.Chat` deliver channel and group chat messages
+  that do not mention the bot, which **Listen** needs, and let it load a channel thread's earlier
+  messages. Without them only mentions arrive. A team or chat owner approves them when adding or
+  updating the app; see
+  [receiving all messages](https://learn.microsoft.com/en-us/microsoftteams/platform/agents-in-teams/enable-receive-all-chat-messages).
+- `supportsFiles` lets people attach files in the personal chat. Rakazo never sends a file
+  through Teams' file consent.
+- Without `supportedChannelTypes`, the app is offered in standard channels only.
+
+#### Installation and policies
 
 For **Permissions needed** during installation, check the app's availability for the affected
 user in Teams admin center. For a Developer Portal preview or personal package upload, also check
 **Teams apps → Setup policies → Upload custom apps** in the policy actually assigned to that user.
 A separate test-user policy can enable previews without changing the organization-wide default.
 Changes can take a few hours. Install the organization catalog version when the administrator has
-already published it there; a Developer Portal preview is a separate upload path.
+already published it there; a Developer Portal preview is a separate upload path. After uploading
+a new version, update the app in each team and group chat so its owner can approve new
+permissions.
 
 See Microsoft's [custom app installation guide](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/deploy-and-publish/apps-upload)
 and [app setup policies](https://learn.microsoft.com/en-us/microsoftteams/teams-app-setup-policies).
-Before considering setup complete, link a user in the registration's tenant and verify a
-message/reply roundtrip. Repeat with a second user linked to a different Rakazo bot to check
-individual routing. A validated package or successful installation alone does not verify message
-delivery.
+
+#### Limits
+
+- Replies are sent as Markdown and split into several messages when long.
+- In a channel the bot replies in the thread of the message it answers. Group chats have no reply
+  threads, so replies there are new messages in the chat.
+- Personal and group chats show a typing indicator; channels show none.
+- The bot sends files only in personal chats, and only a still PNG or JPEG up to 1 MB and 1024
+  pixels a side, shown inline, matching Microsoft's
+  [inline image limits](https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/agents-inline-images).
+  Any other file is not sent, and the person gets `Could not send "<file name>".` instead.
+- Pasted pictures and files attached in a personal chat reach the bot. Rakazo also accepts file
+  cards in channel messages, but Microsoft documents attaching files to a bot only in personal
+  chats, and this has not been tried.
+- When the bot is mentioned in a channel thread it has not seen, it loads the thread's earlier
+  messages. That may fail for another organization's teams in multi-tenant mode and for channels
+  other than General. The API then logs `team chat thread history was not loaded`, and the mention
+  is still answered.
+- Microsoft says Teams does not deliver posts from other bots, including Workflows, even with the
+  permissions above, so automated-sender rules may have nothing to act on.
+- Microsoft's [file guidance](https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/bots-filesv4)
+  (updated November 20, 2026) says that from March 1, 2027, file download URLs need an access
+  token, and a token acquired with a client secret gets HTTP 401; only a certificate, federated
+  identity credential, or managed identity will do. It also asks for the `File.ReadSelected.User`
+  permission in the manifest from January 15, 2027. Rakazo downloads attached files without a
+  token and has no setting for those credentials, so attached files will stop reaching the bot on
+  March 1, 2027 until it does. Pasted pictures do not use those URLs.
+- The organization sign-in uses Microsoft's global endpoints, so sovereign clouds are not
+  supported.
+- Starting a new DM by user address is not supported.
+
+None of the following has been tried against a live Microsoft tenant: the organization sign-in,
+how Teams renders the Markdown, the message size Teams accepts in practice, use across
+organizations, and whether `User.Read` can read the organization's display name.
+
+#### Verify the setup
+
+1. Link a user in the registration's organization and check a message and reply in the personal
+   chat. Repeat with a second user linked to a different Rakazo bot to check individual routing.
+2. Connect the organization, add the app to a team, and mention it in a channel post. The reply
+   should arrive in that post's thread, from the connection's bot.
+3. Reply in that thread with another mention; the answer should stay in the thread. With the
+   permissions above, set the conversation to **Listen** and reply without a mention.
+4. Disconnect the organization. Without `TEAM_CHAT_BOT_ID`, a new mention in the channel should
+   get no answer and show as dropped in the API log, while the personal chats still answer.
+
+A validated package or successful installation alone does not verify message delivery.
 
 ### Slack
 

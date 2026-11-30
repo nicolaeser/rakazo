@@ -8,7 +8,7 @@ set them up using the [messaging setup guide](./self-host-integrations.md#messag
 
 | Chat app         | Direct messages        | Groups and channels                             |
 | ---------------- | ---------------------- | ----------------------------------------------- |
-| Microsoft Teams  | Yes                    | Not supported                                   |
+| Microsoft Teams  | Yes                    | Organization channels and group chats           |
 | Slack            | Yes, after linking DMs | Workspace channels                              |
 | Telegram         | Yes                    | Personal group linking; not broadcast channels  |
 | iMessage and SMS | Yes                    | iMessage only, when supported by the connection |
@@ -36,17 +36,36 @@ account; its group chats keep working. A bot answers one chat app at a time. To 
 
 ## Microsoft Teams
 
-Install the custom Rakazo Teams app supplied by your server operator in the Microsoft tenant
-that owns the bot registration, then open its personal chat. Your Microsoft 365 administrator
-may need to upload and allow the app in that tenant's app catalog. A public Teams Store listing
-is not required for this installation. Cross-company distribution is not yet verified.
+Your server operator supplies a custom Rakazo app for Teams. Your Microsoft 365 administrator may
+need to upload and allow it in your organization's app catalog. A public Teams Store listing is
+not required. Whether it works outside the operator's own organization has not been verified.
 
-In **Settings → Messaging**, choose **Connect** next to Microsoft Teams and pick your bot. Send
-the code to the Rakazo app in a Teams direct message within 10 minutes. Until you link it, an
-unlinked personal chat does not answer ordinary messages by default.
+To message your bot directly, install the app and open its personal chat. In
+**Settings → Messaging**, choose **Connect** next to Microsoft Teams and pick your bot, then send
+the code to the app in that chat within 10 minutes. Until you link it, the personal chat does not
+answer ordinary messages. Each person links their own Rakazo account and bot; installing the
+shared app does not choose one bot for everyone.
 
-Each person links their own Rakazo account and bot. Installing the shared Teams app does not
-choose one bot for everyone. Teams channels and group chats are not supported.
+To use your bot in channels and group chats, connect your organization: in
+**Settings → Messaging**, sign in with your Microsoft work account. Its channels and group chats
+then answer as your bot. Add the app to a team or a group chat and mention it. In a channel it
+replies in the thread of the message it answers; in a group chat it replies in the chat. Without
+a connection, channels and group chats get no answer unless your operator set one bot to answer
+them all.
+
+The first person to connect an organization holds it, and anyone else who tries is refused. To
+move it to another bot, choose **Disconnect** and connect again. Disconnecting stops replies in
+its channels and group chats; personal chats that people linked keep working.
+
+Teammates only need to mention the app. To message a bot of their own, each links their own
+personal chat as above. The bot uses its memory and notes only for your own messages, once you
+have linked your personal chat; it answers everyone else the way it answers a group chat.
+
+Pictures you paste reach the bot, and so do files you attach in its personal chat. It sends files
+only in the personal chat, and only a still PNG or JPEG up to 1 MB and 1024 pixels a side; for
+any other file it tells you it could not send it.
+
+A [routine](./routines.md) can also start from a Teams message.
 
 If installation says **Permissions needed**, ask your administrator to check that the app is
 allowed for your account. Developer Portal previews also need **Upload custom apps** enabled in
@@ -103,8 +122,9 @@ the group. Turn privacy mode off so the bot hears the whole group: in BotFather 
 choose **Disable**, or make the bot a group admin. With privacy mode on it only sees messages that
 mention it. Telegram broadcast channels are not group chats; posts there never reach your bot.
 
-Slack rooms added through a workspace are team conversations, the only ones with per-room
-settings. Open a conversation's **Settings** to decide how the bot behaves there:
+Slack rooms added through a workspace and the Teams channels and group chats of a connected
+organization are team conversations, the only ones with per-room settings. Open a conversation's
+**Settings** to decide how the bot behaves there:
 
 - **Listening**: **Listen** to everything, or **Mentions only**. Either way, the bot answers when
   mentioned directly.
@@ -112,3 +132,6 @@ settings. Open a conversation's **Settings** to decide how the bot behaves there
   invoices. Ignore small talk."
 - **Automated senders**: for each bot or integration that posts in the room, choose **Ignore**,
   **Group updates** into a periodic digest, **Always act**, or **Treat like a person**.
+
+In Teams, **Listen** needs an app that may read every message, which a team or chat owner approves
+when adding it; otherwise the bot only sees mentions. Teams does not pass other bots' posts to it.
