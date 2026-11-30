@@ -4,6 +4,7 @@ import type {
   AdapterContext,
   AdapterDescriptor,
   MessagingInboundAttachment,
+  MessagingInboundConnection,
   MessagingInboundEvent,
   MessagingInboundMessage,
   MessagingOutbound,
@@ -85,6 +86,14 @@ export interface MessagingPlatform extends MessagingPlatformDescriptor {
    * the adapter keeps its native ones. Defaults to `provider`.
    */
   adapterName?: string;
+  /**
+   * Holds the platform's own inbound connection open, for a platform that receives over a socket
+   * instead of webhooks. `deliver` takes one received event as the request the adapter's webhook
+   * handler reads, and answers as the webhook route would: 5xx when processing failed, so the
+   * platform hands that event over again. Resolves once `signal` aborts and the connection is
+   * closed; rejects when the connection is lost for good.
+   */
+  listen?: (deliver: (request: Request) => Promise<Response>, signal: AbortSignal) => Promise<void>;
   /** Refresh an authenticated public destination without starting an inbound receiver. */
   resolveAddress?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** Deterministic 1:1 thread id for platforms without openDM (sendblue). */
@@ -295,8 +304,29 @@ export class ChatSdkMessagingSurface implements MessagingSurface {
 
   handleWebhook(provider: string, request: Request): Promise<Response> | null {
     const mounted = this.byProvider.get(provider);
-    if (!mounted) return null;
+    // A platform that listens takes events from its own connection only. Its adapter trusts what
+    // that connection forwards to it, so nothing sent to the public route may reach it.
+    if (!mounted || mounted.platform.listen) return null;
     return this.dispatchWebhook(mounted, request);
+  }
+
+  inboundConnections(): MessagingInboundConnection[] {
+    return [...this.byProvider.values()].flatMap((mounted) => {
+      const { listen, provider } = mounted.platform;
+      if (!listen) return [];
+      // The webhook path caps the event's size, bounds its markdown, and answers a failed sink
+      // with 5xx after forgetting the event, so it is processed when handed over again.
+      const deliver = (request: Request) =>
+        this.dispatchWebhook(mounted, request).catch((error: unknown) => {
+          getLogger().error("messaging inbound event failed", { provider, error });
+          return new Response("Inbound processing failed", { status: 500 });
+        });
+      const run = async (signal: AbortSignal) => {
+        await this.ensureInitialized();
+        if (!signal.aborted) await listen(deliver, signal);
+      };
+      return [{ key: provider, run }];
+    });
   }
 
   /**

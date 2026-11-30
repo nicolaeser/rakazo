@@ -63,6 +63,10 @@ export class InstalledMessagingSurface implements MessagingSurface {
   stopReceiving() {
     return this.fallback?.stopReceiving?.() ?? Promise.resolve();
   }
+  /** Only the deployment's own platforms hold a connection; an installed workspace has none. */
+  inboundConnections() {
+    return this.fallback?.inboundConnections?.() ?? [];
+  }
   async shutdown() {
     const cached = [...this.surfaces.values()];
     this.surfaces.clear();

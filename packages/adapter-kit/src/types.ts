@@ -1545,6 +1545,22 @@ export interface MessagingOutboundStatus {
 
 export type MessagingInboundEvent = MessagingInboundMessage | MessagingOutboundStatus;
 
+/**
+ * What an inbound connection rejects with when the platform states when it may be opened again
+ * (a rationed session start, a rate limit). Any error carrying `retryAfterMs` says the same; the
+ * holder waits at least that long, up to the longest wait it honors.
+ */
+export class MessagingInboundConnectionError extends Error {
+  override readonly name = "MessagingInboundConnectionError";
+  /** Earliest the connection may be opened again, in milliseconds from when this was thrown. */
+  readonly retryAfterMs: number;
+
+  constructor(message: string, options: { retryAfterMs: number; cause?: unknown }) {
+    super(message, { cause: options.cause });
+    this.retryAfterMs = options.retryAfterMs;
+  }
+}
+
 export interface WebSearchCapabilities {
   search: boolean;
   /** True when results come from the active model’s native search, not a third-party API. */
