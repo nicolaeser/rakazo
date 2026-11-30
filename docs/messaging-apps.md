@@ -41,21 +41,26 @@ need to upload and allow it in your organization's app catalog. A public Teams S
 not required. Whether it works outside the operator's own organization has not been verified.
 
 To message your bot directly, install the app and open its personal chat. In
-**Settings → Messaging**, choose **Connect** next to Microsoft Teams and pick your bot, then send
-the code to the app in that chat within 10 minutes. Until you link it, the personal chat does not
-answer ordinary messages. Each person links their own Rakazo account and bot; installing the
-shared app does not choose one bot for everyone.
+**Settings → Messaging**, choose **Link DMs** next to Microsoft Teams. On a server where
+organizations cannot connect, the button reads **Connect**. With more than one bot, pick the bot
+it should talk to. Send the code to the app in that chat within 10 minutes. Until you link it,
+the personal chat does not answer ordinary messages. Each person links their own Rakazo account
+and bot; installing the shared app does not choose one bot for everyone.
 
-To use your bot in channels and group chats, connect your organization: in
-**Settings → Messaging**, sign in with your Microsoft work account. Its channels and group chats
-then answer as your bot. Add the app to a team or a group chat and mention it. In a channel it
-replies in the thread of the message it answers; in a group chat it replies in the chat. Without
-a connection, channels and group chats get no answer unless your operator set one bot to answer
-them all.
+To use a bot in channels and group chats, connect your organization: in
+**Settings → Messaging**, choose **Add Microsoft Teams organization** and sign in with your
+Microsoft work account. The sign-in finishes in the Rakazo web app, so on mobile, sign in to
+Rakazo in the browser it opens if asked, then return to the app. The organization is then listed
+with the bot that answers its channels and group chats: your first bot in the Space you had
+open. Add the app to a team or a group chat and mention it. In a channel it replies in the thread
+of the message it answers; in a group chat it replies in the chat. Without a connection, channels
+and group chats get no answer, unless yours is your operator's own organization and they set a
+bot to answer its rooms.
 
-The first person to connect an organization holds it, and anyone else who tries is refused. To
-move it to another bot, choose **Disconnect** and connect again. Disconnecting stops replies in
-its channels and group chats; personal chats that people linked keep working.
+The first person to connect an organization holds it, and anyone else who tries sees
+**Could not connect**. To give it up, open the menu on the organization's row and choose
+**Disconnect**. That stops replies in its channels and group chats; personal chats that people
+linked keep working.
 
 Teammates only need to mention the app. To message a bot of their own, each links their own
 personal chat as above. The bot uses its memory and notes only for your own messages, once you
@@ -65,7 +70,7 @@ Pictures you paste reach the bot, and so do files you attach in its personal cha
 only in the personal chat, and only a still PNG or JPEG up to 1 MB and 1024 pixels a side; for
 any other file it tells you it could not send it.
 
-A [routine](./routines.md) can also start from a Teams message.
+A [routine](./routines.md) can also start from a **Teams message**.
 
 If installation says **Permissions needed**, ask your administrator to check that the app is
 allowed for your account. Developer Portal previews also need **Upload custom apps** enabled in

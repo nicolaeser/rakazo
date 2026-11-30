@@ -285,8 +285,8 @@ Set these on the API and worker:
 6. In Rakazo, choose **Connect** next to Microsoft Teams under **Settings → Messaging**, pick a
    bot, and send the code in a direct message to the Teams app within 10 minutes.
 
-Until organizations can connect, the bot answers personal chats only, and rooms only through
-`TEAM_CHAT_BOT_ID` (below).
+Until organizations can connect, the bot answers personal chats only, and its own organization's
+rooms only through `TEAM_CHAT_BOT_ID` (below).
 
 #### Connect organizations
 
@@ -302,12 +302,20 @@ needed.
 3. Set `TEAMS_WORKSPACE_INSTALL=true` and `API_URL` on the API and worker, then restart both. In
    single-tenant mode `TEAMS_APP_TENANT_ID` must be the tenant's GUID, not a domain name.
 
-A person then connects from **Settings → Messaging** by signing in with a Microsoft work or school
-account. The organization they sign in to answers as one of their bots, in that bot's space. Any
-member who can sign in can connect it. The first one holds it: anyone else is refused, and the
-holder can reconnect only with the same bot and space. The connection lasts while its owner stays
-a member of that space and the bot stays active. When the owner disconnects it, the organization's
-channels and group chats are no longer answered; personal chats that members linked keep working.
+A person then connects from **Settings → Messaging** by choosing
+**Add Microsoft Teams organization** and signing in with a Microsoft work or school account. The
+button that links a personal chat reads **Link DMs** from then on, and **Connect** on a
+deployment where organizations cannot connect. The organization they sign in to answers as their
+first bot in the space they have open. Anyone who can sign in to the organization can connect it.
+The first one holds it: anyone else sees **Could not connect**, and the holder can reconnect only
+with the same bot and space. The connection lasts while its owner stays a member of that space
+and the bot stays active. The owner disconnects it with **Disconnect** in the menu on its row.
+The organization's channels and group chats are then no longer answered, not even by a reply
+that was still being written; personal chats that members linked keep working.
+
+The sign-in finishes in the web app, in the browser that started it and as the person who
+started it. Mobile opens it in the system browser, where that person may first have to sign in
+to Rakazo.
 
 The connection is named after the organization's display name, read from Microsoft Graph with the
 sign-in's `User.Read` access. When that read fails, it is named after the signed-in account's
@@ -315,8 +323,11 @@ domain, or "Microsoft Teams".
 
 A channel or group chat message from an organization nobody connected is dropped without a reply,
 and the API logs `messaging inbound dropped` with the reason `room of no connected workspace`.
-When `TEAM_CHAT_BOT_ID` is set, that bot answers those rooms instead, for every organization where
-the app is installed. A connected organization's rooms still go to its own bot.
+When `TEAM_CHAT_BOT_ID` is set, that bot answers the rooms of the registration's own
+organization, the one `TEAMS_APP_TENANT_ID` names by its GUID, for as long as nobody has
+connected it. It answers no other organization: a multi-tenant registration also receives the
+rooms of every organization that installed the app, and those are dropped until someone there
+connects. A connected organization's rooms go to its own bot.
 
 #### Single-tenant or multi-tenant
 
@@ -433,7 +444,9 @@ and [app setup policies](https://learn.microsoft.com/en-us/microsoftteams/teams-
 
 #### Limits
 
-- Replies are sent as Markdown and split into several messages when long.
+- Replies are sent as Markdown and split into several messages when long. A part the Teams
+  adapter would render larger than 28 KB is sent as the text the bot wrote, still Markdown, and
+  the API logs `sending a Teams reply as literal text`.
 - In a channel the bot replies in the thread of the message it answers. Group chats have no reply
   threads, so replies there are new messages in the chat.
 - Personal and group chats show a typing indicator; channels show none.
@@ -474,7 +487,8 @@ organizations, and whether `User.Read` can read the organization's display name.
 3. Reply in that thread with another mention; the answer should stay in the thread. With the
    permissions above, set the conversation to **Listen** and reply without a mention.
 4. Disconnect the organization. Without `TEAM_CHAT_BOT_ID`, a new mention in the channel should
-   get no answer and show as dropped in the API log, while the personal chats still answer.
+   get no answer and show as dropped in the API log, while the personal chats still answer. With
+   it, the registration's own organization is answered by that bot again.
 
 A validated package or successful installation alone does not verify message delivery.
 
