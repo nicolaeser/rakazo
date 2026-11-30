@@ -113,32 +113,36 @@ Your operator sets up one Discord bot for everyone.
 
 To message your bot directly, open a direct message with the Discord bot from a server it is in:
 Discord delivers direct messages between you and a bot only while you share a server. In
-**Settings → Messaging**, choose **Link DMs** next to Discord. Where servers cannot be connected,
-the button reads **Connect**. With more than one bot, pick the bot it should talk to. Send the code
-to the Discord bot in that direct message within 10 minutes. Until you link it, the direct message
+**Settings → Messaging**, choose **Link DMs** next to Discord; where you cannot connect servers, the
+button reads **Connect**. With more than one bot, pick the bot it should talk to. Send the code to
+the Discord bot in that direct message within 10 minutes. Until you link it, the direct message
 does not answer ordinary messages. Each person links their own Rakazo account and bot.
 
-To use a bot in a server's channels, connect the server: in **Settings → Messaging**, choose
-**Add Discord server**, then pick the server on Discord's page and confirm. Discord offers the
-servers where you may add a bot, which in practice takes the **Manage Server** permission. The
-connection finishes in the Rakazo web app, so on mobile, sign in to Rakazo in the browser it opens
-if asked, then return to the app. The server is then listed with the bot that answers its
-channels: your first bot in the Space you had open. Mention the bot in a channel to get an answer.
-It answers in the channel, or in the thread your message was in. Channels of a server nobody
-connected get no answer, even when the bot is in that server.
+To use a bot in a server's channels, the server has to be connected. Only an owner of the Space you
+have open sees **Add Discord server** in **Settings → Messaging**. Choose it, then pick the server
+on Discord's page and confirm. Discord offers the servers where you may add a bot, which in
+practice takes the **Manage Server** permission. The connection finishes in the Rakazo web app, so
+on mobile, sign in to Rakazo in the browser it opens if asked, then return to the app. The server
+is then listed with the bot that answers its channels: your first bot in the Space you had open.
+Mention the bot in a channel to get an answer. It answers in the channel, or in the thread your
+message was in. Channels of a server nobody connected get no answer, even when the bot is in that
+server.
 
-The first person to connect a server holds it, and anyone else who tries sees **Could not connect**.
-To give it up, open the menu on the server's row and choose **Disconnect**. The bot then leaves the
-server; to use it there again, connect the server again. Direct messages people linked stay
-linked, and reach the bot while they share another server with it.
+Who holds a server, a server admin taking it over, and **Change bot** in the menu on its row work as
+for a [Teams organization](#microsoft-teams). To take a server over, a server admin also needs
+Discord to let them add the bot there. Discord has no **Answer unlinked DMs**, because its direct
+messages name no server. **Disconnect** gives the server up, and the bot then leaves it; to use it
+there again, connect the server again. A takeover or a bot change leaves the bot in the server.
+Direct messages people linked stay linked, and reach the bot while they share another server with
+it.
 
 Teammates only need to mention the bot. To message a bot of their own, each links their own direct
 messages as above. The bot uses its memory and notes only for your own messages, once you have
 linked your direct messages; it answers everyone else the way it answers a group chat.
 
-The bot sends files up to 20 MB each; for a larger one it tells you it could not send it. Discord
-shows it typing for about ten seconds after your message arrives, even when the answer takes
-longer.
+The bot sends files up to 20 MB each; for a larger one it tells you it could not send it. When
+your direct message or mention arrives, Discord shows the bot typing for about ten seconds, even
+when the answer takes longer. For a message in a thread, it shows in the channel.
 
 A [routine](./routines.md) can also start from a **Discord message**.
 
