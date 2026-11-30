@@ -116,6 +116,16 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
       },
     };
   };
+  /** A reply in the thread a channel post started. */
+  const threadReply = (organization: string, channel: string, root: string) => ({
+    ...channelPost(organization, channel),
+    replyToId: root,
+    conversation: {
+      id: `${channel};messageid=${root}`,
+      conversationType: "channel",
+      isGroup: true,
+    },
+  });
   const groupChatMessage = (organization: string, chat: string) => ({
     ...activity(organization),
     ...mention,
@@ -373,7 +383,8 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
     const channel = `19:fake-${randomUUID()}@thread.tacv2`;
     const post = await runtime();
 
-    const asked = await post(channelPost(tenant, channel));
+    const root = await post(channelPost(tenant, channel));
+    const asked = await post(threadReply(tenant, channel, root));
     // A later thread in the channel, so the room's newest thread is no longer the one answered.
     const later = await post(channelPost(tenant, channel));
 
@@ -384,7 +395,8 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
         botId: owner.botId,
         userId: owner.userId,
         messages: [
-          { providerEventId: asked, kind: "mention", replyThreadId: asked, status: "running" },
+          { providerEventId: root, kind: "mention", replyThreadId: root, status: "running" },
+          { providerEventId: asked, kind: "mention", replyThreadId: root, status: "running" },
           { providerEventId: later, kind: "mention", replyThreadId: later, status: "running" },
         ],
       },
@@ -393,11 +405,7 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
     await answer(asked, "Shipped.");
 
     expect(posted).toEqual([
-      {
-        conversationId: `${channel};messageid=${asked}`,
-        serviceUrl: SERVICE_URL,
-        text: "Shipped.",
-      },
+      { conversationId: `${channel};messageid=${root}`, serviceUrl: SERVICE_URL, text: "Shipped." },
     ]);
   });
 
