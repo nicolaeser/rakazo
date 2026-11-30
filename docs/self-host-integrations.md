@@ -272,7 +272,9 @@ Set these on the API and worker:
 
 1. In the Microsoft Entra admin center, register an app for **Single tenant only** and create a
    client secret. Create an Azure Bot that uses this registration as its **Single Tenant**
-   identity, then enable the bot's Microsoft Teams channel.
+   identity, then enable the bot's Microsoft Teams channel. Give nobody the keys of its other
+   channels, such as Web Chat or Direct Line: Rakazo reads every activity the bot receives as a
+   Teams message, and those channels let the sender choose who a message is from.
 2. Set `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, and `TEAMS_APP_TENANT_ID` on the API and worker.
 3. Set the bot's messaging endpoint to
    `https://your-domain.example/api/v1/messaging/webhook/teams`. It must be publicly reachable over
