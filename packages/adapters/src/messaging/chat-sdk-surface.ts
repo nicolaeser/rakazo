@@ -106,6 +106,12 @@ export interface MessagingPlatform extends MessagingPlatformDescriptor {
   /** Send errors that retrying cannot fix (unknown channel, blocked bot, revoked token). */
   isPermanentSendError?: (error: unknown) => boolean;
   /**
+   * Outbound files this platform cannot show, refused before the send starts (a document on a
+   * platform that only takes pictures). Omitted by platforms that take any file within their size
+   * limit.
+   */
+  acceptsAttachment?: (attachment: MessagingOutboundAttachment) => boolean;
+  /**
    * Posts with a key the vendor deduplicates on, for platforms whose API takes one, so a send
    * repeated after a lost answer arrives once. `threadId` is the adapter's own.
    */
@@ -311,6 +317,12 @@ export class ChatSdkMessagingSurface implements MessagingSurface {
       attachment.data.byteLength > outbound.attachmentLimitBytes
     ) {
       throw new MessagingSendError(new Error("File is larger than the platform accepts"), {
+        permanent: true,
+        retryAfterMs: null,
+      });
+    }
+    if (attachment && mounted.platform.acceptsAttachment?.(attachment) === false) {
+      throw new MessagingSendError(new Error("File is not a kind the platform accepts"), {
         permanent: true,
         retryAfterMs: null,
       });
