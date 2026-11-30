@@ -356,9 +356,14 @@ export function MessagingSettingsPanel() {
   };
   const addWorkspaceLabel = (provider: string) => {
     const app = providerLabel(provider);
-    return chatAppWorkspaceKind(provider) === "organization"
-      ? t`Add ${app} organization`
-      : t`Add workspace`;
+    switch (chatAppWorkspaceKind(provider)) {
+      case "organization":
+        return t`Add ${app} organization`;
+      case "server":
+        return t`Add ${app} server`;
+      case "workspace":
+        return t`Add workspace`;
+    }
   };
 
   /**

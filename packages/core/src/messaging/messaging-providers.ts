@@ -6,6 +6,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   lark: "Feishu",
   photon: "iMessage (Photon)",
   teams: "Microsoft Teams",
+  discord: "Discord",
 };
 
 /** User-facing name of a messaging provider (falls back to the raw id). */
@@ -152,10 +153,13 @@ export function availableChatApps(
 }
 
 /** What a chat app calls the group a workspace connection adds, where it is not a workspace. */
-const WORKSPACE_KINDS: Record<string, "organization"> = { teams: "organization" };
+const WORKSPACE_KINDS: Record<string, "organization" | "server"> = {
+  teams: "organization",
+  discord: "server",
+};
 
 /** What `provider` calls the group a workspace connection adds, for the words that offer one. */
-export function chatAppWorkspaceKind(provider: string): "workspace" | "organization" {
+export function chatAppWorkspaceKind(provider: string): "workspace" | "organization" | "server" {
   return WORKSPACE_KINDS[provider] ?? "workspace";
 }
 
