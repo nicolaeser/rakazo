@@ -1404,6 +1404,12 @@ export interface MessagingPlatformDescriptor {
   capabilities: MessagingCapabilities;
   /** The line people message to reach this deployment (a phone number), when it has one. */
   address?: string;
+  /**
+   * The thread id that addresses a reply thread in a room, from a thread id seen in that room and
+   * the reply thread's id. Declared by a platform whose thread ids are not
+   * `provider:room:replyThread`, the shape assumed without it.
+   */
+  replyThread?(threadId: string, replyThreadId: string): string;
 }
 
 /** Send into an existing conversation, addressed by its opaque thread id. */

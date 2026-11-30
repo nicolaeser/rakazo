@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import type {
   AdapterContext,
   MessagingInboundMessage,
+  MessagingPlatformDescriptor,
   MessagingSurface,
   TeamChatInboundMessage,
   TeamChatMessageKind,
   TeamChatSendRequest,
   TeamChatSendResult,
 } from "@rakazo/adapter-kit";
+import { providerOfThreadId } from "../chat-sdk-surface.js";
 
 /** Map a Chat SDK inbound message into a team-chat event, or null if empty. */
 export function toTeamChatInbound(event: MessagingInboundMessage): TeamChatInboundMessage | null {
@@ -47,15 +49,20 @@ function looksLikeMention(content: string, channelName: string | null): boolean 
 }
 
 /**
- * Chat SDK Slack thread ids are `slack:CHANNEL:threadTs`. Team-chat stores the
- * room conversation id separately from the in-channel reply thread, so outbound
- * sends must recombine them when a reply thread is present.
+ * Team-chat stores the room conversation id separately from the in-channel reply thread, so
+ * outbound sends must recombine them when a reply thread is present. The room's platform says how
+ * when it declares it; otherwise the id is `provider:channel:replyThread`, as the Chat SDK writes
+ * Slack's (`slack:CHANNEL:threadTs`).
  */
 export function resolveMessagingThreadId(
   conversationId: string,
   replyThreadId: string | null,
+  platforms: readonly Pick<MessagingPlatformDescriptor, "provider" | "replyThread">[] = [],
 ): string {
   if (!replyThreadId) return conversationId;
+  const provider = providerOfThreadId(conversationId);
+  const declared = platforms.find((platform) => platform.provider === provider)?.replyThread;
+  if (declared) return declared(conversationId, replyThreadId);
   if (conversationId.endsWith(`:${replyThreadId}`)) return conversationId;
   const parts = conversationId.split(":");
   // provider:channel[:existingTs] → provider:channel:replyThreadId
@@ -77,7 +84,11 @@ export function createMessagingTeamChatHistory(
     if (!message.replyThreadId) return [];
     const operationId = `team-chat-history:${randomUUID()}`;
     const history = await fetchThreadHistory(
-      resolveMessagingThreadId(message.conversationId, message.replyThreadId),
+      resolveMessagingThreadId(
+        message.conversationId,
+        message.replyThreadId,
+        messaging.platforms?.(),
+      ),
       { before: message.eventId, limit: TEAM_CHAT_THREAD_HISTORY_LIMIT },
       {
         operationId,
@@ -121,7 +132,11 @@ export function createMessagingTeamChatSender(
     };
     const sent = await messaging.sendToThread(
       {
-        threadId: resolveMessagingThreadId(request.conversationId, request.replyThreadId),
+        threadId: resolveMessagingThreadId(
+          request.conversationId,
+          request.replyThreadId,
+          messaging.platforms?.(),
+        ),
         body: request.content,
         ...(request.idempotencyKey ? { idempotencyKey: request.idempotencyKey } : {}),
       },

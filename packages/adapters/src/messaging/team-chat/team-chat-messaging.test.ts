@@ -205,4 +205,36 @@ describe("createMessagingTeamChatHistory", () => {
       }),
     ]);
   });
+
+  it("reads a reply thread at the address its platform declares for one", async () => {
+    const fetchThreadHistory = vi.fn(async () => []);
+    const read = createMessagingTeamChatHistory({
+      fetchThreadHistory,
+      platforms: () => [
+        {
+          provider: "acme",
+          capabilities: { direct: true, groups: true, receipt: null },
+          replyThread: (threadId: string, replyThreadId: string) => `${threadId}#${replyThreadId}`,
+        },
+      ],
+    } as unknown as MessagingSurface);
+
+    await read!({
+      eventId: "9",
+      workspaceId: "W1",
+      kind: "mention",
+      conversationKey: "room-1",
+      conversationId: "acme:opaque:room-1",
+      replyThreadId: "7",
+      senderId: "U2",
+      senderName: "Grace",
+      content: "@Chief what happened here?",
+    });
+
+    expect(fetchThreadHistory).toHaveBeenCalledWith(
+      "acme:opaque:room-1#7",
+      expect.anything(),
+      expect.anything(),
+    );
+  });
 });
