@@ -3,6 +3,7 @@ import type {
   JobPublisher,
   JobQueueOrder,
   MessagingInboundEvent,
+  MessagingInboundMessage,
   MessagingSurface,
   SandboxProvider,
   SecretStore,
@@ -92,11 +93,38 @@ export async function startMessagingRuntime({
       ),
   } satisfies Parameters<typeof createMessagingInboundHandler>[0];
   const inbound = createMessagingInboundHandler(inboundDeps);
-  const handleTeamChatInbound = createTeamChatInboundHandler(inboundDeps, inbound, teamChat);
+  const teamRoomsOnly = new Set(
+    messaging
+      .platforms()
+      .filter((platform) => platform.capabilities.teamRoomsOnly)
+      .map((platform) => platform.provider),
+  );
+  /**
+   * Everything team chat does not take: a person's own direct messages and the groups they link.
+   * A platform whose groups are team rooms only has none of those, so its room is dropped here.
+   */
+  const personal = async (event: MessagingInboundMessage) => {
+    if (!event.isDirect && teamRoomsOnly.has(event.provider)) {
+      getLogger().info("messaging inbound dropped", {
+        reason: "room of no connected workspace",
+        provider: event.provider,
+      });
+      return;
+    }
+    await inbound(event);
+  };
+  const handleTeamChatInbound = createTeamChatInboundHandler(inboundDeps, personal, teamChat);
   const bridges = new Map<string, TeamChatBridge>();
-  /** One bridge per bot and connected workspace; it holds no timers, so it is never stopped. */
-  const bridgeFor = (botId: string, installation?: { id: string; workspaceId: string }) => {
-    const key = installation?.id ?? `static:${botId}`;
+  /**
+   * One bridge per chat app, bot and connected workspace; it holds no timers, so it is never
+   * stopped. `checked` is a connection the caller looks up, active, for each message it brings.
+   */
+  const bridgeFor = (
+    provider: string,
+    botId: string,
+    installation?: { id: string; workspaceId: string; checked: boolean },
+  ) => {
+    const key = JSON.stringify([provider, installation?.id ?? `static:${botId}`]);
     let bridge = bridges.get(key);
     if (!bridge) {
       bridge = new TeamChatBridge({
@@ -105,29 +133,34 @@ export async function startMessagingRuntime({
         jobs,
         fetchThreadHistory: createMessagingTeamChatHistory(messaging),
         storeAttachment: stores.teamChat,
-        providerId: "slack",
+        providerId: provider,
         botId,
         workspaceId: installation?.workspaceId,
-        isAvailable: installation
-          ? async () => Boolean(await messagingInstallations?.isActive(installation.id))
-          : undefined,
+        isAvailable:
+          installation && !installation.checked
+            ? async () => Boolean(await messagingInstallations?.isActive(installation.id))
+            : undefined,
         acknowledge: receipts.acknowledge,
       });
       bridges.set(key, bridge);
     }
     return bridge;
   };
-  const handleInbound = async (event: MessagingInboundEvent) => {
-    if (event.type !== "message") {
-      await applyMessagingOutboundStatus(prisma, event);
+  const handleInbound = async (received: MessagingInboundEvent) => {
+    if (received.type !== "message") {
+      await applyMessagingOutboundStatus(prisma, received);
       return;
     }
+    // A workspace connected on the deployment's own registration arrives like any room of it.
+    const connected = await messagingInstallations?.routeRoom(received);
+    const event = connected ?? received;
     if (event.installationBotId && !event.isDirect) {
       if (!event.installationId || !event.workspaceId) return;
       await handleTeamChatInbound(
-        bridgeFor(event.installationBotId, {
+        bridgeFor(event.provider, event.installationBotId, {
           id: event.installationId,
           workspaceId: event.workspaceId,
+          checked: Boolean(connected),
         }),
         event,
       );
@@ -138,10 +171,10 @@ export async function startMessagingRuntime({
       env.teamChatBotId &&
       prefersTeamChatSurface(event, env.teamChatBotId)
     ) {
-      await handleTeamChatInbound(bridgeFor(env.teamChatBotId), event);
+      await handleTeamChatInbound(bridgeFor(event.provider, env.teamChatBotId), event);
       return;
     }
-    await inbound(event);
+    await personal(event);
   };
   messaging.onInbound((event) => runAsSystem("messaging inbound", () => handleInbound(event)));
   mountMessagingWebhookRoutes(app, { messaging });

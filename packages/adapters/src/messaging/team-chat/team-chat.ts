@@ -27,6 +27,7 @@ import {
   inboundDeliveryClientNonce,
   messagingWakeIdempotencyKey,
 } from "../../webhooks/inbound-delivery.js";
+import { installationOfRoomKey } from "../installation-room-key.js";
 import type { TeamChatEngagementJudge } from "./team-chat-judge.js";
 
 /** A received message's run starts at once; its backup job takes over after this. */
@@ -60,6 +61,7 @@ export interface TeamChatDeps {
 type Conversation = {
   id: string;
   provider: string;
+  externalKey: string;
   conversationId: string;
   displayName: string | null;
   spaceId: string;
@@ -90,6 +92,7 @@ export interface TranscriptFiles {
 const CONVERSATION = {
   id: true,
   provider: true,
+  externalKey: true,
   conversationId: true,
   displayName: true,
   spaceId: true,
@@ -617,9 +620,18 @@ export class TeamChat {
     });
   }
 
-  /** A workspace that removed the bot gets no more answers; the static workspace always does. */
-  private async available(conversation: { conversationId: string }): Promise<boolean> {
-    const installationId = /^[^~:]+~([^:]+):/.exec(conversation.conversationId)?.[1];
+  /**
+   * A workspace that removed the bot gets no more answers; the static workspace always does. A
+   * workspace with its own credential shows in the thread it is reached by, and one the
+   * deployment's own registration serves only in the key its rooms are filed under.
+   */
+  private async available(conversation: {
+    conversationId: string;
+    externalKey: string;
+  }): Promise<boolean> {
+    const installationId =
+      /^[^~:]+~([^:]+):/.exec(conversation.conversationId)?.[1] ??
+      installationOfRoomKey(conversation.externalKey);
     if (!installationId) return true;
     return (await this.deps.isInstallationActive?.(installationId)) ?? false;
   }

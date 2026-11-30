@@ -1048,7 +1048,8 @@ export async function wakeMessageRoutines(
  * message-routine wakes reuse the personal-line approval boundary:
  * linked identity for DMs; approved channel member when we have membership
  * state; otherwise a linked identity so public-channel strangers cannot start
- * active routines.
+ * active routines. In a connected workspace's room that identity must be of
+ * the workspace's own Space.
  */
 export async function teamChatSenderCanWakeMessageRoutines(
   deps: Pick<MessagingInboundDeps, "prisma">,
@@ -1058,13 +1059,27 @@ export async function teamChatSenderCanWakeMessageRoutines(
 
   const linkedIdentity = await deps.prisma.messagingIdentity.findUnique({
     where: { provider_address: { provider: event.provider, address: event.from } },
-    select: { id: true, userId: true },
+    select: { id: true, userId: true, installationId: true },
   });
   // A deactivated person counts as unlinked: like anyone in the workspace, never as themselves.
   if (linkedIdentity && (await accountDeactivated(deps.prisma, linkedIdentity.userId)))
     return false;
 
   if (event.isDirect) return Boolean(linkedIdentity);
+
+  // A connected workspace's room trusts the people of its own Space. A link made through that
+  // workspace is one of theirs; a personal link can be anyone's in the room, so its person must
+  // belong to the Space.
+  if (
+    linkedIdentity &&
+    event.installationSpaceId &&
+    linkedIdentity.installationId !== event.installationId &&
+    !(await deps.prisma.spaceMember.findFirst({
+      where: { spaceId: event.installationSpaceId, userId: linkedIdentity.userId },
+      select: { id: true },
+    }))
+  )
+    return false;
 
   const channel = await deps.prisma.messagingChannel.findUnique({
     where: { threadId: event.threadId },

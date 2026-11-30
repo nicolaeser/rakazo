@@ -100,6 +100,7 @@ function query<T extends object>(rows: T[], { where, orderBy, take }: FindArgs =
 function setup(
   options: {
     conversation?: Partial<{
+      externalKey: string;
       conversationId: string;
       teamChatAmbientEnabled: boolean | null;
       teamChatRules: string | null;
@@ -114,6 +115,7 @@ function setup(
   const conversation = {
     id: "conversation-1",
     provider: "slack",
+    externalKey: "C-1",
     conversationId: "slack:C-1",
     displayName: "launch" as string | null,
     spaceId: "space-1",
@@ -781,6 +783,22 @@ describe("TeamChat.engageJob", () => {
       expect(chat.jobs.has(teamChatEngageJobKey(message.id))).toBe(false);
     },
   );
+
+  it("stops answering a room filed under a connection that ended, though its thread names none", async () => {
+    const connection = "0123456789abcdef0123456789abcdef";
+    const isInstallationActive = vi.fn(async () => false);
+    const chat = setup({
+      conversation: { externalKey: `${connection}:19:room`, conversationId: "teams:19:room" },
+      isInstallationActive,
+    });
+    const message = chat.record();
+
+    await chat.teamChat.engageJob(message.id);
+
+    expect(isInstallationActive).toHaveBeenCalledWith(connection);
+    expect(chat.row(message.id)?.status).toBe("ignored");
+    expect(chat.runSends()).toEqual([]);
+  });
 
   it("does nothing for a message that no longer exists", async () => {
     const chat = setup();
