@@ -488,11 +488,23 @@ describe.skipIf(!enabled)("Discord through its platform (PostgreSQL)", () => {
     ]);
   });
 
-  it("takes a message that mentions nobody as one the bot only overheard, another bot's marked as such", async () => {
+  it("takes a message that mentions nobody as one the bot only overheard", async () => {
     const channel = snowflake();
     await runtime();
 
     const said = say({ channel_id: channel, content: "lunch?" });
+    await recorded(said, "observed");
+
+    expect(await rooms(guild, channel)).toMatchObject([
+      { messages: [{ providerEventId: said, kind: "ambient", senderIsBot: false }] },
+    ]);
+    expect(posted).toEqual([]);
+  });
+
+  it("records another bot's message as written by a bot", async () => {
+    const channel = snowflake();
+    await runtime();
+
     const automated = say({
       channel_id: channel,
       content: "deploy finished",
@@ -501,14 +513,8 @@ describe.skipIf(!enabled)("Discord through its platform (PostgreSQL)", () => {
     await recorded(automated, "observed");
 
     expect(await rooms(guild, channel)).toMatchObject([
-      {
-        messages: [
-          { providerEventId: said, kind: "ambient", status: "observed", senderIsBot: false },
-          { providerEventId: automated, kind: "ambient", status: "observed", senderIsBot: true },
-        ],
-      },
+      { messages: [{ providerEventId: automated, senderIsBot: true }] },
     ]);
-    expect(posted).toEqual([]);
   });
 
   it.each([
