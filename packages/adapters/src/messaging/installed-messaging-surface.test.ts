@@ -137,6 +137,14 @@ describe("installed messaging isolation", () => {
     },
   );
 
+  it("hands on the inbound connections of the deployment's own platforms", () => {
+    const connection = { key: "socket", run: async () => undefined };
+    const fallback = { inboundConnections: () => [connection] } as unknown as MessagingSurface;
+
+    expect(fixture(fallback).messaging.inboundConnections()).toEqual([connection]);
+    expect(fixture().messaging.inboundConnections()).toEqual([]);
+  });
+
   it("namespaces the same Slack user, message and channel separately in each workspace", async () => {
     const f = fixture();
     const events: MessagingInboundEvent[] = [];
