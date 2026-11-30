@@ -41,26 +41,43 @@ need to upload and allow it in your organization's app catalog. A public Teams S
 not required. Whether it works outside the operator's own organization has not been verified.
 
 To message your bot directly, install the app and open its personal chat. In
-**Settings → Messaging**, choose **Link DMs** next to Microsoft Teams. On a server where
-organizations cannot connect, the button reads **Connect**. With more than one bot, pick the bot
-it should talk to. Send the code to the app in that chat within 10 minutes. Until you link it,
-the personal chat does not answer ordinary messages. Each person links their own Rakazo account
+**Settings → Messaging**, choose **Link DMs** next to Microsoft Teams; when Teams has no other row
+there, the button reads **Connect**. With more than one bot, pick the bot it should talk to. Send
+the code to the app in that chat within 10 minutes. Each person links their own Rakazo account
 and bot; installing the shared app does not choose one bot for everyone.
 
-To use a bot in channels and group chats, connect your organization: in
-**Settings → Messaging**, choose **Add Microsoft Teams organization** and sign in with your
-Microsoft work account. The sign-in finishes in the Rakazo web app, so on mobile, sign in to
-Rakazo in the browser it opens if asked, then return to the app. The organization is then listed
-with the bot that answers its channels and group chats: your first bot in the Space you had
-open. Add the app to a team or a group chat and mention it. In a channel it replies in the thread
-of the message it answers; in a group chat it replies in the chat. Without a connection, channels
-and group chats get no answer, unless yours is your operator's own organization and they set a
-bot to answer its rooms.
+Your personal chat is answered by your own bot once you link one. Until then, your
+organization's bot answers it if the person who connected the organization turned that on (see
+below); otherwise it does not answer ordinary messages.
 
-The first person to connect an organization holds it, and anyone else who tries sees
-**Could not connect**. To give it up, open the menu on the organization's row and choose
-**Disconnect**. That stops replies in its channels and group chats; personal chats that people
-linked keep working.
+To use a bot in channels and group chats, the organization has to be connected. Only an owner of the
+Space you have open sees **Add Microsoft Teams organization** in **Settings → Messaging**, and for
+the organization that runs your server's Teams app, only one who is also a server admin, chosen by
+your operator. On most servers that is the only organization, so only a server admin sees it. Choose
+it and sign in with your Microsoft work account. The sign-in finishes in the Rakazo web app, so on
+mobile, sign in to Rakazo in the browser it opens if asked, then return to the app. The organization
+is then listed with the bot that answers its channels and group chats: your first bot in the Space
+you had open. Add the app to a team or a group chat and mention it. In a channel it replies in the
+thread of the message it answers; in a group chat it replies in the chat. Without a connection,
+channels and group chats get no answer, unless yours is your operator's own organization and they
+set a bot to answer its rooms.
+
+The person who connects an organization holds it, and anyone else who tries sees
+**Could not connect**. A server admin is the exception: connecting an organization someone else
+holds takes it over. The earlier holder's connection ends, and the organization's channels and
+group chats start again with the admin's bot.
+
+The menu on the organization's row has the rest:
+
+- **Change bot** moves the organization to another of your bots in the same Space, and appears
+  while that Space is open. Its channels and group chats start new conversations with that bot;
+  the earlier ones stay with the old bot as history.
+- **Answer unlinked DMs** has the organization's bot answer the personal chats of people in the
+  organization who have not linked a bot of their own. It is off until you turn it on. Someone who
+  links their own bot is answered by it from then on. Those chats belong to the organization's
+  bot: everyone in its Space can read them, and the work runs on the account of the bot's owner.
+- **Disconnect** gives the organization up. That stops replies in its channels and group chats;
+  personal chats that people linked keep working.
 
 Teammates only need to mention the app. To message a bot of their own, each links their own
 personal chat as above. The bot uses its memory and notes only for your own messages, once you

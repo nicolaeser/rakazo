@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   availableChatApps,
+  canChangeWorkspaceBot,
   connectableChatApps,
   isAvailableChatApp,
   messagingChatApps,
@@ -149,6 +150,28 @@ describe("messaging chat apps", () => {
     ]);
   });
 
+  it("offers no connection to a person who may not connect, and keeps what they can still do", () => {
+    const apps = (installations: { provider: string }[]) =>
+      messagingChatApps({
+        providers: ["slack", "teams"],
+        connectable: [
+          { ...slack, personalLinkAvailable: true, canConnect: false },
+          { ...teams, personalLinkAvailable: true, canConnect: false },
+        ],
+        installations,
+        identities: [],
+      });
+    // Teams' code link stays, as on a deployment where organizations cannot connect.
+    expect(apps([])).toMatchObject({
+      workspaceApps: [{ provider: "slack", connect: null, memberLink: true }],
+      linkProviders: ["teams"],
+    });
+    expect(apps([{ provider: "teams" }]).workspaceApps).toEqual([
+      { provider: "slack", personalLink: false, connect: null, memberLink: true },
+      { provider: "teams", personalLink: true, connect: null, memberLink: false },
+    ]);
+  });
+
   it("keeps accounts on apps no longer offered", () => {
     const apps = messagingChatApps({
       providers: ["telegram"],
@@ -159,6 +182,15 @@ describe("messaging chat apps", () => {
     expect(apps).toMatchObject({ workspaceApps: [], linkProviders: ["telegram"] });
     expect(apps.otherIdentities).toEqual([{ provider: "slack" }]);
   });
+});
+
+it("changes a connection's bot only where it can move and answers as one of the open Space's", () => {
+  const bots = [{ id: "bot-1" }, { id: "bot-2" }];
+  expect(canChangeWorkspaceBot({ botId: "bot-1", botChangeable: true }, bots)).toBe(true);
+  expect(canChangeWorkspaceBot({ botId: "bot-1" }, bots)).toBe(false);
+  expect(canChangeWorkspaceBot({ botId: "bot-1", botChangeable: true }, [bots[0]!])).toBe(false);
+  // Its bot lives in another Space: these bots are not its choices.
+  expect(canChangeWorkspaceBot({ botId: "bot-9", botChangeable: true }, bots)).toBe(false);
 });
 
 it("offers each chat app a routine can start from, or the first unavailable when there is none", () => {
