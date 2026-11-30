@@ -21,6 +21,7 @@ import {
 import { quietChatLogger } from "../../../messaging/quiet-chat-logger.js";
 import type { DiscordRequest } from "./discord-api.js";
 import { DISCORD_API_URL, DiscordApiError, discordApi } from "./discord-api.js";
+import type { DiscordListenerTiming } from "./discord-gateway.js";
 import { discordListener, discordListenerNotes, displayName } from "./discord-gateway.js";
 import type { OpenDiscordGateway } from "./discord-gateway-socket.js";
 import { discordGatewaySocket } from "./discord-gateway-socket.js";
@@ -47,13 +48,13 @@ export interface DiscordBot {
 }
 
 /**
- * The mount for one bot. For tests, `fetcher` replaces only the calls to Discord's API and
- * `gateway` only the socket its events arrive over.
+ * The mount for one bot. For tests, `fetcher` replaces only the calls to Discord's API, and
+ * `receiving.open` only the socket its events arrive over.
  */
 export function mountDiscord(
   bot: DiscordBot,
   fetcher?: typeof fetch,
-  gateway?: OpenDiscordGateway,
+  receiving: { open?: OpenDiscordGateway; timing?: Partial<DiscordListenerTiming> } = {},
 ): MessagingPlatform {
   const request = discordApi(bot.botToken, fetcher);
   const adapter = lazyChatAdapter("discord", async () => {
@@ -79,7 +80,8 @@ export function mountDiscord(
     listen: discordListener({
       applicationId: bot.applicationId,
       request,
-      open: gateway ?? discordGatewaySocket(bot.botToken, request),
+      open: receiving.open ?? discordGatewaySocket(bot.botToken, request),
+      ...(receiving.timing ? { timing: receiving.timing } : {}),
     }),
     replyThread: discordReplyThread,
     enrichTeamRoom: enrichDiscordRoom,

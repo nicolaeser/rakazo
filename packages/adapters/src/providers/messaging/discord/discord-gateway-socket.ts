@@ -136,6 +136,8 @@ export function discordGatewaySocket(
     while (restarts.length > 0 && restarts[0]! <= now - restartWindowMs) restarts.shift();
     return restarts.length >= restartsPerShard * shards ? restarts[0]! + restartWindowMs - now : 0;
   };
+  /** When each start bucket takes its next session: Discord counts across connections too. */
+  const freeAt = new Map<number, number>();
 
   return async (events, signal) => {
     const { WebSocketManager, WebSocketShardEvents } = await import("@discordjs/ws");
@@ -175,7 +177,6 @@ export function discordGatewaySocket(
     const started = new Set<number>();
     const buckets = Math.max(1, info.session_start_limit.max_concurrency);
     const turns = new Map<number, Promise<void>>();
-    const freeAt = new Map<number, number>();
     /** Resolves when the shard may start a session. `shardClosed` aborts when its socket closes. */
     async function waitForIdentify(shardId: number, shardClosed: AbortSignal): Promise<void> {
       if (started.has(shardId)) {
