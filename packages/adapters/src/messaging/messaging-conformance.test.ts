@@ -33,6 +33,13 @@ const fixtures = {
       TEAMS_WORKSPACE_INSTALL: "true",
     },
   },
+  discord: {
+    env: {
+      DISCORD_BOT_TOKEN: "discord-bot-token",
+      DISCORD_APPLICATION_ID: "100000000000000001",
+      DISCORD_CLIENT_SECRET: "discord-client-secret",
+    },
+  },
   whatsapp: {
     env: {
       WHATSAPP_ACCESS_TOKEN: "wa-token",
