@@ -7,6 +7,7 @@ export function messageTriggerLabel(provider: string): string {
   const labels: Record<RoutineMessageApp, string> = {
     slack: t`Slack message`,
     teams: t`Teams message`,
+    discord: t`Discord message`,
   };
   return isRoutineMessageApp(provider) ? labels[provider] : t`Message event`;
 }

@@ -60,7 +60,7 @@ export function messagingProviderLabel(provider: string, transport?: string): st
 }
 
 /** The chat apps whose messages start a routine under their own trigger name, in menu order. */
-export const ROUTINE_MESSAGE_APPS = ["slack", "teams"] as const;
+export const ROUTINE_MESSAGE_APPS = ["slack", "teams", "discord"] as const;
 export type RoutineMessageApp = (typeof ROUTINE_MESSAGE_APPS)[number];
 
 export function isRoutineMessageApp(provider: string): provider is RoutineMessageApp {
