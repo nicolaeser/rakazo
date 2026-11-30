@@ -138,8 +138,9 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
       {
         installations: new MessagingInstallations(prisma, secrets, slack, jobs),
         sharedCredential: false,
+        directWorkspaces: false,
       },
-      { installations: teamsOnly, sharedCredential: true },
+      { installations: teamsOnly, sharedCredential: true, directWorkspaces: true },
     ]);
   });
   beforeEach(() => {

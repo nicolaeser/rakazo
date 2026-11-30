@@ -50,6 +50,7 @@ export const teamsMessaging = defineMessagingPlatform({
         direct: true,
         groups: true,
         teamRoomsOnly: true,
+        directWorkspaces: true,
         receipt: "typing",
         files: true,
       },

@@ -307,9 +307,13 @@ export class MessagingInstallations implements MessagingInstallationStore {
    * The active connection of a workspace, without its credential: who answers its rooms. Read for
    * every room message of a platform the deployment's own registration serves.
    */
-  activeWorkspace(
-    workspaceId: string,
-  ): Promise<{ id: string; workspaceId: string; spaceId: string; botId: string } | null> {
+  activeWorkspace(workspaceId: string): Promise<{
+    id: string;
+    workspaceId: string;
+    spaceId: string;
+    botId: string;
+    answersDirectMessages: boolean;
+  } | null> {
     return runAsSystem("find the connection that answers a workspace's rooms", async () => {
       const row = await this.activeRow({
         provider_workspaceId: { provider: this.provider.provider, workspaceId },
@@ -320,6 +324,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
           workspaceId: row.workspaceId,
           spaceId: row.spaceId,
           botId: row.botId,
+          answersDirectMessages: row.answersDirectMessages,
         }
       );
     });

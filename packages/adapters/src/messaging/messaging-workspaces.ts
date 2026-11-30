@@ -21,6 +21,11 @@ export type MessagingWorkspaceProvider = {
    * is served on its own surface.
    */
   sharedCredential: boolean;
+  /**
+   * Whether its platform names the workspace a direct message came from, so a connection can be
+   * set to answer the people in its workspace who linked no bot of their own.
+   */
+  directWorkspaces: boolean;
 };
 
 /** The workspaces people connected, across every chat app that connects one. */
@@ -85,6 +90,16 @@ export class MessagingWorkspaces {
 
   async removeForBot(bot: { id: string; spaceId: string; userId: string }): Promise<void> {
     for (const { installations } of this.providers) await installations.removeForBot(bot);
+  }
+
+  /** Moves a connection to another of its holder's bots; it comes back under a new id. */
+  async setBot(_actor: Actor, _id: string, _botId: string): Promise<MessagingInstallationSummary> {
+    throw new ClientError("BAD_REQUEST", "This connection's bot cannot be changed.");
+  }
+
+  /** Sets whether a connection's bot answers people in the workspace who linked none of their own. */
+  async setDirectMessages(_actor: Actor, _id: string, _enabled: boolean): Promise<void> {
+    throw new ClientError("BAD_REQUEST", "This connection has no such choice.");
   }
 
   async isActive(id: string): Promise<boolean> {

@@ -58,6 +58,21 @@ export function messagingRoutes(ctx: RouterContext) {
           await deps.messagingInstallations.remove(context.actor, input.id);
           return { ok: true as const };
         }),
+        setBot: authed.messaging.installations.setBot.handler(async ({ context, input }) => {
+          if (!deps.messagingInstallations) throw new ORPCError("BAD_REQUEST");
+          return deps.messagingInstallations.setBot(context.actor, input.id, input.botId);
+        }),
+        setDirectMessages: authed.messaging.installations.setDirectMessages.handler(
+          async ({ context, input }) => {
+            if (!deps.messagingInstallations) throw new ORPCError("BAD_REQUEST");
+            await deps.messagingInstallations.setDirectMessages(
+              context.actor,
+              input.id,
+              input.enabled,
+            );
+            return { ok: true as const };
+          },
+        ),
       },
       status: authed.messaging.status.handler(async ({ context }) => {
         const identities = await acrossChatIdentities(() =>

@@ -98,6 +98,7 @@ describe.skipIf(!enabled)("rooms of a connected organization (PostgreSQL)", () =
       jobs,
     ),
     sharedCredential,
+    directWorkspaces: sharedCredential,
   });
   const connect = async (who: Person, provider: string) => {
     const actor: Actor = {

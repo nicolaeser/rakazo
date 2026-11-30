@@ -3328,6 +3328,8 @@ model MessagingInstallation {
   bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
   ciphertext String
   ownerAddress String?
+  /// Its bot also answers the direct messages of people in the workspace who linked no bot of their own.
+  answersDirectMessages Boolean @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@unique([provider, workspaceId])

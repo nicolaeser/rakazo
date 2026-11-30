@@ -1380,6 +1380,11 @@ export interface MessagingCapabilities {
    * neither is dropped.
    */
   teamRoomsOnly?: boolean;
+  /**
+   * A direct message names the workspace its sender wrote from, so a connected workspace's bot can
+   * answer the people in it who linked no bot of their own.
+   */
+  directWorkspaces?: boolean;
 }
 
 /**
