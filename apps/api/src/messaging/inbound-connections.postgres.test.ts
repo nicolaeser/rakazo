@@ -49,6 +49,10 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
 
   const prisma = () => asSystem(db.prisma);
 
+  /** Generous: a file's first queries open its database connections, slowly on a loaded machine. */
+  const eventually = (assertion: () => void | Promise<void>) =>
+    vi.waitFor(assertion, { timeout: 10_000, interval: 10 });
+
   /** Ages the lease as if its holder stopped renewing it a while ago. */
   const lapse = (key: string) =>
     prisma().$executeRaw`
@@ -146,8 +150,8 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
       startProcess(key, { prisma: second.prisma }),
     ];
 
-    await vi.waitFor(() => expect(first.takes() + second.takes()).toBe(2));
-    await vi.waitFor(() =>
+    await eventually(() => expect(first.takes() + second.takes()).toBe(2));
+    await eventually(() =>
       expect(processes.map(({ run }) => run.mock.calls.length).sort()).toEqual([0, 1]),
     );
   });
@@ -157,20 +161,20 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
     // The next look is far off, so only the handover signal can bring the standby in.
     const timing = { standbyRetryMs: NO_RENEWAL_MS };
     const holder = startProcess(key, { realtime: postgresFanout(), timing });
-    await vi.waitFor(() => expect(holder.run).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(holder.run).toHaveBeenCalledTimes(1));
     const turnedAway = counting();
     const standby = startProcess(key, {
       prisma: turnedAway.prisma,
       realtime: postgresFanout(),
       timing,
     });
-    await vi.waitFor(() => expect(turnedAway.takes()).toBeGreaterThanOrEqual(1));
+    await eventually(() => expect(turnedAway.takes()).toBeGreaterThanOrEqual(1));
     expect(standby.run).not.toHaveBeenCalled();
 
     await holder.stop();
 
     expect(holder.opened[0]!.signal.aborted).toBe(true);
-    await vi.waitFor(() => expect(standby.run).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(standby.run).toHaveBeenCalledTimes(1));
     expect(holder.run).toHaveBeenCalledTimes(1);
   });
 
@@ -185,12 +189,12 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
       prisma: turnedAway.prisma,
       timing: { standbyRetryMs: 20 },
     });
-    await vi.waitFor(() => expect(turnedAway.takes()).toBeGreaterThanOrEqual(2));
+    await eventually(() => expect(turnedAway.takes()).toBeGreaterThanOrEqual(2));
     expect(standby.run).not.toHaveBeenCalled();
 
     await lapse(key);
 
-    await vi.waitFor(() => expect(standby.run).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(standby.run).toHaveBeenCalledTimes(1));
   });
 
   it("looks again after the database refused its attempt to take the lease, and says so", async () => {
@@ -202,7 +206,7 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
 
     const process = startProcess(key, { prisma: flaky.prisma, timing: { standbyRetryMs: 20 } });
 
-    await vi.waitFor(() => expect(process.run).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(process.run).toHaveBeenCalledTimes(1));
     expect(errors).toHaveBeenCalledWith("messaging inbound connection lease unavailable", {
       connection: key,
       retryInMs: 20,
@@ -223,7 +227,7 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
         error: refused,
       });
 
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(run).toHaveBeenCalledTimes(1));
     lost(30_000);
     await vi.advanceTimersByTimeAsync(25_000);
     expect(run).toHaveBeenCalledTimes(1);
@@ -232,13 +236,13 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
       withLease(prisma(), leaseKey(key), { ttlMs: NO_RENEWAL_MS }, async () => undefined),
     ).rejects.toBeInstanceOf(LeaseHeldError);
     await vi.advanceTimersByTimeAsync(5_000);
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    await eventually(() => expect(run).toHaveBeenCalledTimes(2));
 
     lost(60_000);
     await vi.advanceTimersByTimeAsync(55_000);
     expect(run).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(5_000);
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
+    await eventually(() => expect(run).toHaveBeenCalledTimes(3));
   });
 
   it("waits as long as the platform states before opening a refused connection again", async () => {
@@ -249,11 +253,11 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
       new MessagingInboundConnectionError("session starts used up", { retryAfterMs: 120_000 }),
     );
 
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(run).toHaveBeenCalledTimes(1));
     await vi.advanceTimersByTimeAsync(115_000);
     expect(run).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(5_000);
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    await eventually(() => expect(run).toHaveBeenCalledTimes(2));
   });
 
   it("opens no second connection in a process that lost its lease before the first has closed", async () => {
@@ -266,13 +270,13 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
       closes: false,
       timing: { leaseTtlMs: 60_000, closeTimeoutMs: 20 },
     });
-    await vi.waitFor(() => expect(process.run).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(process.run).toHaveBeenCalledTimes(1));
 
     await lapse(key);
     // Its next renewal finds the lease gone and tells the connection to close.
     await vi.advanceTimersByTimeAsync(12_000);
-    await vi.waitFor(() => expect(process.opened[0]!.signal.aborted).toBe(true));
-    await vi.waitFor(() =>
+    await eventually(() => expect(process.opened[0]!.signal.aborted).toBe(true));
+    await eventually(() =>
       expect(errors).toHaveBeenCalledWith(
         "messaging inbound connection did not close after its lease was lost",
         { connection: key },
@@ -282,22 +286,22 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
     expect(counted.takes()).toBe(1);
 
     process.opened[0]!.end.resolve();
-    await vi.waitFor(() => expect(counted.takes()).toBe(2));
+    await eventually(() => expect(counted.takes()).toBe(2));
     // Holding it again, it still waits before opening a new session.
     expect(process.run).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(30_000);
-    await vi.waitFor(() => expect(process.run).toHaveBeenCalledTimes(2));
+    await eventually(() => expect(process.run).toHaveBeenCalledTimes(2));
   });
 
   it("stops only once the connection has closed and its lease is released, and opens nothing after", async () => {
     const key = nextKey();
     const realtime = new InMemoryRealtimeFanout();
     const process = startProcess(key, { realtime, closes: false });
-    await vi.waitFor(() => expect(process.run).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(process.run).toHaveBeenCalledTimes(1));
 
     const stopped = vi.fn();
     const stopping = process.stop().then(stopped);
-    await vi.waitFor(() => expect(process.opened[0]!.signal.aborted).toBe(true));
+    await eventually(() => expect(process.opened[0]!.signal.aborted).toBe(true));
     await flush();
     expect(stopped).not.toHaveBeenCalled();
     await expect(fenceOf(key)).resolves.toEqual(expect.any(Number));
@@ -315,7 +319,7 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
     const key = nextKey();
     const errors = vi.spyOn(getLogger(), "error");
     const process = startProcess(key, { closes: false, timing: { closeTimeoutMs: 20 } });
-    await vi.waitFor(() => expect(process.run).toHaveBeenCalledTimes(1));
+    await eventually(() => expect(process.run).toHaveBeenCalledTimes(1));
 
     await process.stop();
 
