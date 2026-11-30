@@ -71,11 +71,19 @@ Runs when the bot receives a message in Slack. Needs [Slack connected](./messagi
 
 Runs when the bot receives a message in Microsoft Teams. Needs
 [Teams linked or connected](./messaging-apps.md#microsoft-teams), and is offered only when your
-server has Teams set up. A routine starts from one chat app: remove its message trigger to pick
-the other.
+server has Teams set up.
+
+### Discord message
+
+Runs when the bot receives a message in Discord. Needs
+[Discord linked or connected](./messaging-apps.md#discord), and is offered only when your server
+has Discord set up.
+
+A routine starts from one chat app, Slack, Teams or Discord: remove its message trigger to pick
+another.
 
 > [!NOTE]
-> A routine run started by a webhook, an email or a Slack or Teams message follows your
+> A routine run started by a webhook, an email or a Slack, Teams or Discord message follows your
 > [approval](./approvals.md) mode and Always allow list. Since outside text could steer it, tools
 > that change something are checked even if they never ask in your own chats. Nobody may be
 > watching, so an approval card it posts expires after 30 minutes by default and the action isn't done.
@@ -96,6 +104,6 @@ waiting for your input, answer in the chat where the question appeared to contin
 
 The mobile app lists a bot's routines from its profile. Tap **+** to create one. Tapping a routine
 shows its instruction, schedule, next run and run history, with a switch to pause it and a button to
-test it; **Edit routine** changes its name, instruction and schedules, or deletes it. Webhook, Git event, Slack
-or Teams message and change triggers, and a routine's own model, are set up in chat or the web or
-desktop app; mobile shows them and keeps them as they are.
+test it; **Edit routine** changes its name, instruction and schedules, or deletes it. Webhook, Git event, Slack,
+Teams or Discord message and change triggers, and a routine's own model, are set up in chat or the
+web or desktop app; mobile shows them and keeps them as they are.
