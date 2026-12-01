@@ -168,7 +168,9 @@ describePostgres("held inbound connections (PostgreSQL)", () => {
       realtime: postgresFanout(),
       timing,
     });
-    await eventually(() => expect(turnedAway.takes()).toBeGreaterThanOrEqual(1));
+    // Its second look comes from the signal it gets once it listens: from then on only a
+    // handover signal brings it in.
+    await eventually(() => expect(turnedAway.takes()).toBeGreaterThanOrEqual(2));
     expect(standby.run).not.toHaveBeenCalled();
 
     await holder.stop();
