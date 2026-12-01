@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { deferred } from "@rakazo/core/test-async";
 import { captureScreenshot, completeOnboarding, signup } from "../helpers/helpers";
 
 test.afterEach(async ({ page }) => {
@@ -376,12 +377,9 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   await completeOnboarding(page);
   // Routed after onboarding, which reads the list too, so the organization can wait for the
   // person's own bot and its menu can offer their other one.
-  let ownBot!: (bot: { id: string; name: string }) => void;
-  const ownBotListed = new Promise<{ id: string; name: string }>((resolve) => {
-    ownBot = resolve;
-  });
+  const ownBot = deferred<{ id: string; name: string }>();
   await page.route("**/rpc/messaging/installations/list", async (route) => {
-    const bot = await ownBotListed;
+    const bot = await ownBot.promise;
     if (!organization.botId) organization = { ...organization, botId: bot.id, botName: bot.name };
     await route.fulfill(
       fixture({
@@ -406,7 +404,7 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   await page.route("**/rpc/bots/list", async (route) => {
     const response = await route.fetch();
     const payload = await response.json();
-    ownBot(payload.json[0]);
+    ownBot.resolve(payload.json[0]);
     payload.json.push({ ...payload.json[0], id: "bot-lead", name: "Lead" });
     await route.fulfill({
       response,
@@ -419,7 +417,7 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   await page.getByTestId("settings-nav-messaging").click();
   const settings = page.getByTestId("messaging-settings");
   // The connected organization, Teams' own DM link, and adding another, each on its own row.
-  const { name: ownBotName } = await ownBotListed;
+  const { name: ownBotName } = await ownBot.promise;
   await expect(settings.getByText(`Contoso, ${ownBotName}`)).toBeVisible();
   await expect(settings.getByRole("button", { name: "Link DMs", exact: true })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Connect Slack", exact: true })).toBeEnabled();
