@@ -405,7 +405,7 @@ export function discordListener(options: {
     };
 
     /** What ended the connection by itself; `wake` ends the wait for it. */
-    let failure: Error | undefined;
+    let lost: Error | undefined;
     let wake: () => void = () => undefined;
     let connection: Awaited<ReturnType<OpenDiscordGateway>>;
     try {
@@ -413,7 +413,7 @@ export function discordListener(options: {
         {
           dispatch,
           lost: (error) => {
-            failure ??= error;
+            lost ??= error;
             wake();
           },
         },
@@ -426,7 +426,7 @@ export function discordListener(options: {
     getLogger().info("discord gateway ready", { shards: connection.shards });
     if (onceOpen) void bestEffort("check the discord application's settings", onceOpen());
     onceOpen = undefined;
-    if (!failure && !signal.aborted) {
+    if (!lost && !signal.aborted) {
       // The holder's signal outlives this connection, so nothing of it stays on the signal.
       await new Promise<void>((resolve) => {
         wake = () => resolve();
@@ -434,6 +434,7 @@ export function discordListener(options: {
       });
       signal.removeEventListener("abort", wake);
     }
+    const failure = signal.aborted ? undefined : lost;
 
     taking = false;
     draining.abort();
