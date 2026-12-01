@@ -59,6 +59,8 @@ function fakeGateway() {
     ready,
     /** What the Gateway does with an identify; a session by default. */
     onIdentify: ready as (socket: WebSocket) => void,
+    /** What the Gateway does with a resume; the session resumed by default. */
+    onResume: (socket: WebSocket) => dispatch("RESUMED", {}, socket),
     listening: once(server, "listening"),
     async close() {
       for (const socket of server.clients) socket.terminate();
@@ -75,7 +77,7 @@ function fakeGateway() {
       if (payload.op === 1) return socket.send(JSON.stringify({ op: 11 }));
       sessions.push(payload);
       if (payload.op === 2) gateway.onIdentify(socket);
-      if (payload.op === 6) dispatch("RESUMED", {}, socket);
+      if (payload.op === 6) gateway.onResume(socket);
     });
   });
   return gateway;
@@ -298,22 +300,42 @@ describe("the Discord Gateway socket", () => {
     expect(identifies()).toHaveLength(2);
   });
 
-  it("gives up a shard that is not ready again in time, and connects it no more afterwards", async () => {
+  it("gives up a shard that is not ready again in time", async () => {
     const open = discordGatewaySocket(BOT.botToken, request, {
-      recoveryMs: 50,
+      recoveryMs: 1_000,
       recoveryPerShardMs: 0,
     });
     const { lost, handlers } = events();
     const connection = await open(handlers, new AbortController().signal);
+    gateway.onResume = () => undefined;
 
     gateway.sockets[0]!.terminate();
 
-    await vi.waitFor(() => expect(lost).toHaveLength(1));
+    await vi.waitFor(() => expect(lost).toHaveLength(1), { timeout: 5_000 });
     expect(lost[0]?.message).toBe("The Discord Gateway did not become ready in time");
     await connection.close();
-    // The library connects a lost shard again after half a second, by itself.
-    await vi.waitFor(() => expect(gateway.closes).toHaveLength(1));
-    await new Promise((resolve) => setTimeout(resolve, 650));
+  });
+
+  it("connects a lost shard no more once its connection has ended", async () => {
+    const info = vi.spyOn(getLogger(), "info");
+    const debug = vi.spyOn(getLogger(), "debug");
+    const open = discordGatewaySocket(BOT.botToken, request);
+    const connection = await open(events().handlers, new AbortController().signal);
+
+    gateway.sockets[0]!.terminate();
+    // The library reconnects half a second after it saw its socket close.
+    await vi.waitFor(() =>
+      expect(info).toHaveBeenCalledWith("discord gateway socket closed", {
+        shard: 0,
+        code: expect.any(Number),
+      }),
+    );
+    await connection.close();
+
+    await vi.waitFor(
+      () => expect(debug).toHaveBeenCalledWith("discord gateway shard kept closed", { shard: 0 }),
+      { timeout: 5_000 },
+    );
     expect(gateway.sockets).toHaveLength(1);
   });
 });
