@@ -152,8 +152,11 @@ export function discordGatewaySocket(
       // The library connects a shard again half a second after it lost its socket, and closing
       // it during that wait does not stop it. It asks for its session first: once this
       // connection has ended it gets no answer, so it opens nothing.
-      retrieveSessionInfo: (shardId) =>
-        ended ? new Promise<never>(() => undefined) : (sessions.get(shardId) ?? null),
+      retrieveSessionInfo: (shardId) => {
+        if (!ended) return sessions.get(shardId) ?? null;
+        getLogger().debug("discord gateway shard kept closed", { shard: shardId });
+        return new Promise<never>(() => undefined);
+      },
       updateSessionInfo: (shardId, session) => {
         if (session) sessions.set(shardId, session);
         else sessions.delete(shardId);
@@ -225,6 +228,7 @@ export function discordGatewaySocket(
       events.dispatch(event);
     });
     manager.on(WebSocketShardEvents.Closed, ({ code, shardId }) => {
+      if (!ended) getLogger().info("discord gateway socket closed", { shard: shardId, code });
       const fatal = FATAL_CLOSES[code];
       if (fatal)
         end(new MessagingInboundConnectionError(fatal, { retryAfterMs: MAX_RETRY_AFTER_MS }));

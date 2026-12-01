@@ -1,6 +1,8 @@
 import type { MessagingWorkspaceAuthorizer } from "@rakazo/adapter-kit";
 import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
 import { readBoundedJsonResponse } from "@rakazo/core";
+import { getLogger } from "@rakazo/logging";
+import { asRecord } from "../../../messaging/messaging-platform-descriptor.js";
 import type { DiscordRequest } from "./discord-api.js";
 import { DiscordApiError, discordApi } from "./discord-api.js";
 import { isSnowflake } from "./discord-thread-id.js";
@@ -21,6 +23,7 @@ const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_NAME_LENGTH = 200;
 const UNKNOWN_GUILD = 10004;
 const FAILED = "Discord sign-in failed";
+const APPLICATION_MAX_BYTES = 64 * 1024;
 
 type TokenResponse = { guild?: { id?: unknown; name?: unknown } | null; error?: unknown };
 
@@ -112,4 +115,20 @@ export class DiscordWorkspaceAuthorizer implements MessagingWorkspaceAuthorizer 
       throw error;
     }
   }
+}
+
+/**
+ * A server joins only through the code its connection here exchanges while the application
+ * requires the OAuth2 code grant. Without it, anyone with an invite link adds the bot to a server
+ * the moment they authorize, whether or not the connection is ever finished.
+ */
+export async function warnUnlessCodeGrantRequired(request: DiscordRequest): Promise<void> {
+  const response = await request("/applications/@me", { method: "GET" });
+  const application = asRecord(
+    await readBoundedJsonResponse<unknown>(response, APPLICATION_MAX_BYTES),
+  );
+  if (application?.bot_require_code_grant === false)
+    getLogger().warn(
+      "Anyone can add the Discord bot to a server without connecting it here. Turn on Requires OAuth2 Code Grant under Bot in the Discord Developer Portal.",
+    );
 }

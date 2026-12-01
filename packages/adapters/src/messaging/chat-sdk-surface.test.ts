@@ -601,7 +601,7 @@ describe("ChatSdkMessagingSurface inbound", () => {
       "mock",
       webhookRequest({ threadId, id: "m-sub-2", text: "second" }),
     );
-    expect(events.map((event) => event.handle)).toEqual(["m-sub-1", "m-sub-2"]);
+    expect(events).toMatchObject([{ handle: "m-sub-1" }, { handle: "m-sub-2" }]);
   });
 
   it("delivers overlapping messages on one conversation instead of dropping them", async () => {
@@ -609,7 +609,7 @@ describe("ChatSdkMessagingSurface inbound", () => {
     const surface = new ChatSdkMessagingSurface([platform]);
     const delivered: string[] = [];
     surface.onInbound(async (event) => {
-      delivered.push(event.handle);
+      if (event.type === "message") delivered.push(event.handle);
       // The real sink writes to the database and enqueues a run, so the
       // second webhook lands while the first is still in flight.
       await new Promise((resolve) => setTimeout(resolve, 20));

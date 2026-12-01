@@ -274,6 +274,33 @@ describe("sending to Discord", () => {
     expect(requests).toEqual([{ method: "POST", path: `/channels/${CHANNEL}/typing` }]);
   });
 
+  it("asks Discord to show typing in a channel once while it still shows it", async () => {
+    await surface.acknowledge(ROOM, "100000000000000097", context);
+    await surface.acknowledge(ROOM, "100000000000000098", context);
+    await surface.acknowledge(`discord:${GUILD}:${THREAD}`, "100000000000000096", context);
+
+    expect(requests.map(({ path }) => path)).toEqual([
+      `/channels/${CHANNEL}/typing`,
+      `/channels/${THREAD}/typing`,
+    ]);
+  });
+
+  it("asks Discord to show typing in that channel again once it would have stopped", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await surface.acknowledge(ROOM, "100000000000000097", context);
+      vi.setSystemTime(Date.now() + 8_000);
+      await surface.acknowledge(ROOM, "100000000000000098", context);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(requests.map(({ path }) => path)).toEqual([
+      `/channels/${CHANNEL}/typing`,
+      `/channels/${CHANNEL}/typing`,
+    ]);
+  });
+
   it.each([
     [
       "gives up on a message Discord refuses for good",
@@ -295,6 +322,44 @@ describe("sending to Discord", () => {
     expect(error).toMatchObject({ permanent, retryAfterMs: null });
     // Not the answer's text, which can quote the message.
     expect(error.message).toMatch(/^Discord refused the request \(\d+(, code \d+)?\)$/);
+  });
+
+  it("refuses every request of the bot without asking Discord while its global rate limit holds", async () => {
+    const limited = new ChatSdkMessagingSurface([
+      mountDiscord({ ...BOT, botToken: "fake-globally-limited-token" }, discord),
+    ]);
+    refusal = refuse(429, {
+      message: "You are being rate limited.",
+      retry_after: 30,
+      global: true,
+    });
+    await failure(limited.sendToThread({ threadId: ROOM, body: "hello" }, context));
+    refusal = undefined;
+
+    const error = await failure(limited.sendToThread({ threadId: ROOM, body: "again" }, context));
+    await expect(limited.acknowledge(ROOM, "100000000000000098", context)).rejects.toMatchObject({
+      status: 429,
+    });
+
+    expect(error).toMatchObject({ permanent: false });
+    expect(error.retryAfterMs).toBeGreaterThan(29_000);
+    expect(error.retryAfterMs).toBeLessThanOrEqual(30_000);
+    expect(requests).toHaveLength(1);
+    await limited.shutdown();
+  });
+
+  it("sends the next request after a rate limit that holds one route only", async () => {
+    refusal = refuse(429, {
+      message: "You are being rate limited.",
+      retry_after: 30,
+      global: false,
+    });
+    await failure(send("hello"));
+    refusal = undefined;
+
+    await send("again");
+
+    expect(posted()).toEqual(["hello", "again"]);
   });
 
   it.each([

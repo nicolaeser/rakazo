@@ -90,10 +90,16 @@ export interface MessagingPlatform extends MessagingPlatformDescriptor {
    * Holds the platform's own inbound connection open, for a platform that receives over a socket
    * instead of webhooks. `deliver` takes one received event as the request the adapter's webhook
    * handler reads, and answers as the webhook route would: 5xx when processing failed, so the
-   * platform hands that event over again. Resolves once `signal` aborts and the connection is
-   * closed; rejects when the connection is lost for good.
+   * platform hands that event over again. `workspaceRemoved` passes on the connection's word that
+   * the bot was removed from a workspace, and rejects when that could not be processed. Resolves
+   * once `signal` aborts and the connection is closed; rejects when the connection is lost for
+   * good.
    */
-  listen?: (deliver: (request: Request) => Promise<Response>, signal: AbortSignal) => Promise<void>;
+  listen?: (
+    deliver: (request: Request) => Promise<Response>,
+    signal: AbortSignal,
+    workspaceRemoved: (workspaceId: string) => Promise<void>,
+  ) => Promise<void>;
   /** Refresh an authenticated public destination without starting an inbound receiver. */
   resolveAddress?: (signal?: AbortSignal) => Promise<string | undefined>;
   /** Deterministic 1:1 thread id for platforms without openDM (sendblue). */
@@ -321,9 +327,12 @@ export class ChatSdkMessagingSurface implements MessagingSurface {
           getLogger().error("messaging inbound event failed", { provider, error });
           return new Response("Inbound processing failed", { status: 500 });
         });
+      const workspaceRemoved = async (workspaceId: string) => {
+        await this.sink?.({ type: "workspace_removed", provider, workspaceId });
+      };
       const run = async (signal: AbortSignal) => {
         await this.ensureInitialized();
-        if (!signal.aborted) await listen(deliver, signal);
+        if (!signal.aborted) await listen(deliver, signal, workspaceRemoved);
       };
       return [{ key: provider, run }];
     });

@@ -565,6 +565,34 @@ describe.skipIf(!enabled)("Discord through its platform (PostgreSQL)", () => {
     ]);
   });
 
+  it("ends a server's connection once the bot is removed from it, so another Space owner can connect it", async () => {
+    const server = snowflake();
+    const channel = snowflake();
+    await runtime();
+    describeServer(server, snowflake());
+    await connect(operator, server);
+
+    dispatch("GUILD_DELETE", { id: server });
+    await eventually(async () =>
+      expect(
+        await system.messagingInstallation.count({
+          where: { provider: "discord", workspaceId: server },
+        }),
+      ).toBe(0),
+    );
+    const asked = say({ guild_id: server, channel_id: channel, ...mention });
+    await dropped(1);
+
+    expect(await system.externalMessage.count({ where: { providerEventId: asked } })).toBe(0);
+    await connect(newcomer, server);
+    expect(
+      await system.messagingInstallation.findUniqueOrThrow({
+        where: { provider_workspaceId: { provider: "discord", workspaceId: server } },
+        select: { spaceId: true, botId: true },
+      }),
+    ).toEqual({ spaceId: newcomer.spaceId, botId: newcomer.botId });
+  });
+
   it("wakes the routine a linked person set for Discord messages, in place of the bot's own answer", async () => {
     const channel = snowflake();
     const routine = await system.routine.create({
