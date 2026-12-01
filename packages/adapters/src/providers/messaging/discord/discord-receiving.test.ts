@@ -353,9 +353,11 @@ describe("the Discord listener", () => {
     });
     const stop = new AbortController();
     stops.push(stop);
+    const removed = vi.fn(async (_server: string) => undefined);
     const closed = listen(
       async (handed) => deliver((await handed.json()) as { id: string; channel_id: string }),
       stop.signal,
+      removed,
     );
     const events = await gateway.opened;
     startSession(events);
@@ -364,7 +366,7 @@ describe("the Discord listener", () => {
       events.dispatch({ t: "MESSAGE_CREATE", d: sent });
       return sent.id;
     };
-    return { events, send, stop, closed, close: gateway.close };
+    return { events, send, removed, stop, closed, close: gateway.close };
   }
   const ok = () => new Response(null, { status: 200 });
 
@@ -536,6 +538,16 @@ describe("the Discord listener", () => {
     expect(handed).toEqual([one]);
   });
 
+  it("passes on that the bot was removed from a server, and not that a server is out of reach", async () => {
+    const { events, removed } = await listening(async () => ok());
+
+    events.dispatch({ t: "GUILD_DELETE", d: { id: OTHER_GUILD, unavailable: true } });
+    events.dispatch({ t: "GUILD_DELETE", d: { id: GUILD } });
+
+    await vi.waitFor(() => expect(removed).toHaveBeenCalledOnce());
+    expect(removed).toHaveBeenCalledWith(GUILD);
+  });
+
   it("leaves nothing on the holder's signal once the connection was lost or could not be opened", async () => {
     const holder = new AbortController();
     stops.push(holder);
@@ -544,6 +556,7 @@ describe("the Discord listener", () => {
       discordListener({ applicationId: BOT.applicationId, request, open })(
         async () => ok(),
         holder.signal,
+        async () => undefined,
       );
 
     const lost = listen(async (events) => {

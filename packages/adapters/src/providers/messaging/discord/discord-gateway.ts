@@ -128,7 +128,8 @@ interface KnownChannel {
 /**
  * Holds the bot's Gateway connection and hands each message someone wrote to `deliver`, as the
  * object Discord sent with what the adapter and the room hooks need added. Messages of one
- * channel are handed over in the order they arrived; channels never wait for each other.
+ * channel are handed over in the order they arrived; channels never wait for each other. Each
+ * server the bot leaves or is removed from goes to `workspaceRemoved`.
  */
 export function discordListener(options: {
   /** What the adapter compares a mention with. */
@@ -140,7 +141,7 @@ export function discordListener(options: {
   const { applicationId, request, open } = options;
   const { retryDelaysMs, drainMs, lookupMs, deliverMs } = { ...TIMING, ...options.timing };
 
-  return async (deliver, signal) => {
+  return async (deliver, signal, workspaceRemoved) => {
     /** Ends the waits between tries, so what is held is tried once more and then given up. */
     const draining = new AbortController();
     /** Ends everything: nothing is looked up or handed over after it. */
@@ -229,6 +230,12 @@ export function discordListener(options: {
       };
     };
 
+    const tries = {
+      attempts: 1 + retryDelaysMs.length,
+      delayMs: retryDelaysMs,
+      delay: (ms: number) => abortableDelay(ms, draining.signal),
+    };
+
     const handOver = async (message: Record<string, unknown>, me: Bot) => {
       await retry(
         async () => {
@@ -251,13 +258,11 @@ export function discordListener(options: {
             getLogger().error("discord message refused", { status: response.status });
         },
         {
-          attempts: 1 + retryDelaysMs.length,
-          delayMs: retryDelaysMs,
+          ...tries,
           retryable: (error) =>
             !draining.signal.aborted &&
             !(error instanceof ChannelRefused) &&
             !(error instanceof ProcessingOverdue),
-          delay: (ms) => abortableDelay(ms, draining.signal),
         },
       );
     };
@@ -326,6 +331,25 @@ export function discordListener(options: {
       lanes.set(channelId, lane);
     };
 
+    /** Removals still being passed on, each settling by itself. */
+    const removals = new Set<Promise<void>>();
+    const removedFrom = (serverId: string) => {
+      const removal = retry(
+        async () => {
+          if (!closed.signal.aborted) await workspaceRemoved(serverId);
+        },
+        { ...tries, retryable: () => !draining.signal.aborted },
+      )
+        .catch((error: unknown) => {
+          if (!closed.signal.aborted)
+            getLogger().error("discord server removal was not processed", { error });
+        })
+        .then(() => {
+          removals.delete(removal);
+        });
+      removals.add(removal);
+    };
+
     const dispatch = ({ t, d }: DiscordGatewayEvent) => {
       if (!taking) return;
       const data = asRecord(d);
@@ -344,8 +368,11 @@ export function discordListener(options: {
           return;
         }
         case "GUILD_DELETE":
-          // Also sent with `unavailable` for an outage, after which the server is described anew.
-          if (typeof data.id === "string") botRoles.delete(data.id);
+          if (!isSnowflake(data.id)) return;
+          botRoles.delete(data.id);
+          // With `unavailable`, an outage, after which the server is described anew. Without it,
+          // the bot left the server or was removed from it.
+          if (data.unavailable !== true) removedFrom(data.id);
           return;
         case "GUILD_ROLE_CREATE":
         case "GUILD_ROLE_UPDATE":
@@ -409,7 +436,7 @@ export function discordListener(options: {
       connection.close(),
       bestEffort(
         "hand over the discord messages already received",
-        withAbort(Promise.all(lanes.values()), deadlineSignal(drainMs)),
+        withAbort(Promise.all([...lanes.values(), ...removals]), deadlineSignal(drainMs)),
       ),
     ]);
     closed.abort();

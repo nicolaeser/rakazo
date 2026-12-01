@@ -1551,7 +1551,20 @@ export interface MessagingOutboundStatus {
   status: string;
 }
 
-export type MessagingInboundEvent = MessagingInboundMessage | MessagingOutboundStatus;
+/**
+ * The platform removed the deployment's own bot from a workspace: someone there removed it, or
+ * the workspace is gone. Reported only by the platform's own authenticated connection.
+ */
+export interface MessagingWorkspaceRemoved {
+  type: "workspace_removed";
+  provider: string;
+  workspaceId: string;
+}
+
+export type MessagingInboundEvent =
+  | MessagingInboundMessage
+  | MessagingOutboundStatus
+  | MessagingWorkspaceRemoved;
 
 /**
  * What an inbound connection rejects with when the platform states when it may be opened again

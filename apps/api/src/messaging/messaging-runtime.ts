@@ -176,7 +176,11 @@ export async function startMessagingRuntime({
     return true;
   };
   const handleInbound = async (received: MessagingInboundEvent) => {
-    if (received.type !== "message") {
+    if (received.type === "workspace_removed") {
+      await messagingInstallations?.removeWorkspace(received.provider, received.workspaceId);
+      return;
+    }
+    if (received.type === "status") {
       await applyMessagingOutboundStatus(prisma, received);
       return;
     }
