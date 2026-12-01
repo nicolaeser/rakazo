@@ -671,8 +671,10 @@ The holder disconnects a server with **Disconnect** in the menu on its row. The 
 server and its channels are no longer answered; to use it there again, connect the server again.
 Deleting the bot that answers a server, or the space it belongs to, disconnects it the same way.
 
-- When the bot is removed in Discord, by kicking it or deleting the server, the connection stays
-  listed in Rakazo until its holder disconnects it there.
+- When the bot is removed in Discord, by kicking it or deleting the server, Rakazo ends the
+  connection, and a Space owner can connect the server again. A removal while no API instance holds
+  the connection to Discord, as during a deploy, goes unnoticed: disconnect the server in Rakazo
+  then.
 - When a connection stops answering without a disconnect, for example because its holder left the
   space, the bot stays in the server and Rakazo answers nothing there. A server admin can take the
   server over; otherwise remove the bot in the server's settings in Discord.
@@ -750,6 +752,8 @@ minutes, and opens none that would leave less than a tenth of the day's connecti
   to another of the person's bots or spaces, and the person is not a server admin. Otherwise they
   cancelled on Discord's page, stopped being the Space's owner meanwhile, or took more than 10
   minutes after choosing **Add Discord server**.
+- **The API warns that anyone can add the bot to a server**: turn on **Requires OAuth2 Code Grant**
+  as in [Connect servers](#connect-servers).
 - **One message got no answer during a deploy**: it was sent while no API instance held the
   connection. Send it again.
 - **The bot left a server**: someone disconnected it in Rakazo, or deleted the bot that answered
