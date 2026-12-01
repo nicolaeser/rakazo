@@ -14,7 +14,7 @@ function messageTriggerLabel(provider: string): string {
   return isRoutineMessageApp(provider) ? labels[provider] : t`Message event`;
 }
 
-/** Triggers set up on web. Mobile lists them and can remove them, but not add or edit them. */
+/** Triggers set up on web. Mobile lists them and can remove them; of these it adds only a webhook. */
 export type RoutineWebTrigger = "webhookEnabled" | "githubEnabled" | "messageProvider" | "watch";
 
 /** The routine's web-only triggers with their names, in the order the routine lists them. */
