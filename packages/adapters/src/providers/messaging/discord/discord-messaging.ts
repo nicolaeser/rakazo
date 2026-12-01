@@ -26,6 +26,7 @@ import { discordListener, discordListenerNotes, displayName } from "./discord-ga
 import type { OpenDiscordGateway } from "./discord-gateway-socket.js";
 import { discordGatewaySocket } from "./discord-gateway-socket.js";
 import { discordReplyThread, discordThread } from "./discord-thread-id.js";
+import { warnUnlessCodeGrantRequired } from "./discord-workspace-authorizer.js";
 
 /**
  * One bot serves every conversation. A direct message is linked to one person's bot; a server
@@ -39,12 +40,18 @@ export const discordMessaging = defineMessagingPlatform({
     discordClientSecret: { name: "DISCORD_CLIENT_SECRET" },
   },
   mount: (env) =>
-    mountDiscord({ botToken: env.discordBotToken, applicationId: env.discordApplicationId }),
+    mountDiscord({
+      botToken: env.discordBotToken,
+      applicationId: env.discordApplicationId,
+      serverConnections: Boolean(env.discordClientSecret),
+    }),
 });
 
 export interface DiscordBot {
   botToken: string;
   applicationId: string;
+  /** People connect their servers to it here. */
+  serverConnections?: boolean;
 }
 
 /**
@@ -81,6 +88,7 @@ export function mountDiscord(
       applicationId: bot.applicationId,
       request,
       open: receiving.open ?? discordGatewaySocket(bot.botToken, request),
+      ...(bot.serverConnections ? { onceOpen: () => warnUnlessCodeGrantRequired(request) } : {}),
       ...(receiving.timing ? { timing: receiving.timing } : {}),
     }),
     replyThread: discordReplyThread,

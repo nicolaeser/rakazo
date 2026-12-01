@@ -136,10 +136,13 @@ export function discordListener(options: {
   applicationId: string;
   request: DiscordRequest;
   open: OpenDiscordGateway;
+  /** Run once in the process, best effort, after its first connection is open. */
+  onceOpen?: () => Promise<void>;
   timing?: Partial<DiscordListenerTiming>;
 }): NonNullable<MessagingPlatform["listen"]> {
   const { applicationId, request, open } = options;
   const { retryDelaysMs, drainMs, lookupMs, deliverMs } = { ...TIMING, ...options.timing };
+  let onceOpen = options.onceOpen;
 
   return async (deliver, signal, workspaceRemoved) => {
     /** Ends the waits between tries, so what is held is tried once more and then given up. */
@@ -421,6 +424,8 @@ export function discordListener(options: {
       throw error;
     }
     getLogger().info("discord gateway ready", { shards: connection.shards });
+    if (onceOpen) void bestEffort("check the discord application's settings", onceOpen());
+    onceOpen = undefined;
     if (!failure && !signal.aborted) {
       // The holder's signal outlives this connection, so nothing of it stays on the signal.
       await new Promise<void>((resolve) => {

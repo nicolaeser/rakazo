@@ -336,6 +336,30 @@ describe("a Discord message as it reaches the inbound sink", () => {
   });
 });
 
+describe("the Discord mount's setup check", () => {
+  it("warns once its connection is open when anyone can add the bot to a server", async () => {
+    const warnings = vi.spyOn(getLogger(), "warn");
+    const gateway = fakeGateway();
+    const settings: typeof fetch = async (input, init) =>
+      new URL(String(input)).pathname === "/api/v10/applications/@me"
+        ? Response.json({ id: BOT.applicationId, bot_require_code_grant: false })
+        : discord(input, init);
+    const surface = new ChatSdkMessagingSurface([
+      mountDiscord({ ...BOT, serverConnections: true }, settings, { open: gateway.open }),
+    ]);
+    const stop = new AbortController();
+    stops.push(stop);
+
+    void surface.inboundConnections()[0]!.run(stop.signal);
+
+    await vi.waitFor(() =>
+      expect(warnings).toHaveBeenCalledWith(
+        expect.stringContaining("Turn on Requires OAuth2 Code Grant"),
+      ),
+    );
+  });
+});
+
 describe("the Discord listener", () => {
   const request = discordApi(BOT.botToken, discord);
 
