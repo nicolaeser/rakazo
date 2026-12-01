@@ -1209,6 +1209,16 @@ describe("deliverRun to a 1:1 chat", () => {
     expect(unlinked.sendToThread).not.toHaveBeenCalled();
   });
 
+  it("keeps a team-chat run whose message another run took over out of its owner's chat", async () => {
+    const t = setup();
+    addRun(t.world, { threadId: "thread-slack", replies: [text("m-1", "For someone else")] });
+
+    await t.delivery.deliverRun("run-1");
+
+    expect(t.world.outbound).toEqual([]);
+    expect(t.sendToThread).not.toHaveBeenCalled();
+  });
+
   it("sends a reply to the bot's own request to its owner's chat", async () => {
     const t = setup();
     peerReply(t.world, { requested: true });

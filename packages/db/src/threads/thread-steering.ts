@@ -14,6 +14,7 @@ import {
   THREAD_LOCK_TRANSACTION_OPTIONS,
   withTransactionRetry,
 } from "../database/transaction-retry.js";
+import { answerWaitingTeamChatMessages } from "../messaging/team-chat-follow-ups.js";
 import { HOLDS_CHAT } from "../runs/chat-holding-runs.js";
 import { appendEventInTransaction } from "./events.js";
 import { mayBeChannelMessage, readMessageBlocks, storedMessageBlocks } from "./message-blocks.js";
@@ -70,6 +71,7 @@ async function claimSteeringOnce(
         trigger: true,
         delegatedFromRunId: true,
         sourceMessage: { select: { id: true, blocks: true } },
+        thread: { select: { externalConversationId: true } },
       },
     });
     if (!run || run.trigger === "created") return [];
@@ -131,9 +133,10 @@ async function claimSteeringOnce(
         ...(delegatedResult ? { originTrigger: messaging ? "messaging" : null } : {}),
         id: input.seenIds.length ? { notIn: input.seenIds } : undefined,
         // A routine or webhook turn only takes steering addressed to it; pending user messages
-        // wait for the conversational continuation that starts once it finishes.
+        // wait for the conversational continuation that starts once it finishes. So does a turn
+        // in a team-chat conversation (see hearsOnlyFinalAnswers).
         OR:
-          isConversationalRun(run.trigger) && !unknownChat
+          isConversationalRun(run.trigger) && !unknownChat && !run.thread.externalConversationId
             ? [pendingWhere, { runId: input.runId }]
             : [{ runId: input.runId }],
         message: {
@@ -229,6 +232,21 @@ async function claimSteeringOnce(
       };
     });
   }, THREAD_LOCK_TRANSACTION_OPTIONS);
+}
+
+/**
+ * A team-chat conversation hears only the final answer of each run, so nothing joins a run there
+ * once it is at work: a message that arrives meanwhile waits, and the run after it answers it.
+ */
+export async function hearsOnlyFinalAnswers(
+  tx: Prisma.TransactionClient,
+  threadId: string,
+): Promise<boolean> {
+  const { externalConversationId } = await tx.thread.findUniqueOrThrow({
+    where: { id: threadId },
+    select: { externalConversationId: true },
+  });
+  return externalConversationId !== null;
 }
 
 export async function discardAnsweredSteering(
@@ -334,7 +352,7 @@ export async function createPendingSteeringRun(
       runId: null,
       message: { threadId: input.threadId },
     },
-    include: { message: { select: { id: true, blocks: true, seq: true } } },
+    include: { message: { select: { id: true, blocks: true, seq: true, clientNonce: true } } },
     orderBy: [{ message: { seq: "asc" } }, { id: "asc" }],
   });
   if (pending.length === 0) return null;
@@ -389,6 +407,11 @@ export async function createPendingSteeringRun(
   await tx.steeringMessage.updateMany({
     where: { id: { in: batch.map((item) => item.id) }, runId: null },
     data: { runId: run.id, claimedAt: null },
+  });
+  await answerWaitingTeamChatMessages(tx, {
+    threadId: input.threadId,
+    runId: run.id,
+    sourceNonces: batch.map((item) => item.message.clientNonce),
   });
   return run.id;
 }

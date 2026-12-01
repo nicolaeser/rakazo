@@ -77,6 +77,7 @@ import {
   claimSteering,
   createPendingSteeringRun,
   hasChannelMessage,
+  hearsOnlyFinalAnswers,
   releaseUnreadHandovers,
   settleFailedRunSteering,
 } from "./thread-steering.js";
@@ -232,7 +233,12 @@ export interface SendUserMessageInput {
    */
   claim?: (
     tx: Prisma.TransactionClient,
-    sent: { messageId: string; runId: string | null },
+    sent: {
+      messageId: string;
+      runId: string | null;
+      /** The run was already at work: the message steers it or waits for the run after it. */
+      busy: boolean;
+    },
   ) => Promise<boolean>;
 }
 
@@ -247,6 +253,7 @@ export class SendClaimLostError extends Error {
 export interface SendUserMessageResult {
   messageId: string;
   seq: number;
+  /** The task of the run this message starts from; none while it steers or waits for another. */
   taskId: string | null;
   runId: string | null;
   /** A replay of a message history retention deleted: messageId no longer exists. */
@@ -594,7 +601,7 @@ export async function sendUserMessage(
           await tx.message.update({ where: { id: message.id }, data: { runId: run.id } });
         }
       } else if (createRun && busy) {
-        const held = !steersRun(busy);
+        const held = !steersRun(busy) || (await hearsOnlyFinalAnswers(tx, input.threadId));
         await tx.steeringMessage.create({
           data: {
             messageId: message.id,
@@ -618,7 +625,11 @@ export async function sendUserMessage(
       }
       if (
         input.claim &&
-        !(await input.claim(tx, { messageId: message.id, runId: run?.id ?? busy?.id ?? null }))
+        !(await input.claim(tx, {
+          messageId: message.id,
+          runId: run?.id ?? busy?.id ?? null,
+          busy: busy !== null,
+        }))
       )
         throw new SendClaimLostError();
       const event = await appendEventInTransaction(tx, {

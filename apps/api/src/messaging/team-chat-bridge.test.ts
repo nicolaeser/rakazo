@@ -269,7 +269,13 @@ function setup(
     const replay = [...threadMessages.values()].find(
       (message) => message.threadId === input.threadId && message.clientNonce === input.clientNonce,
     );
-    if (replay) return { messageId: replay.id, runId: replay.runId, seq: replay.seq, taskId: null };
+    if (replay)
+      return {
+        messageId: replay.id,
+        runId: replay.runId,
+        seq: replay.seq,
+        taskId: replay.runId && `task-${replay.runId}`,
+      };
     const seq = sequence + 1;
     const runId = input.createRun === false ? null : `run-${seq}`;
     if (
@@ -277,6 +283,7 @@ function setup(
       !(await input.claim(tables as unknown as Prisma.TransactionClient, {
         messageId: `message-${seq}`,
         runId,
+        busy: false,
       }))
     )
       throw new SendClaimLostError();
@@ -290,7 +297,7 @@ function setup(
       seq,
     });
     if (runId) runs.set(runId, { id: runId, status: "running" });
-    return { messageId: `message-${seq}`, runId, seq, taskId: null };
+    return { messageId: `message-${seq}`, runId, seq, taskId: runId && `task-${runId}` };
   };
   const sendUserMessage = vi.fn(send);
 

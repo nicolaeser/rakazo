@@ -4637,6 +4637,7 @@ describe("sendUserMessage", () => {
           .fn()
           .mockResolvedValueOnce({ nextMessageSeq: 5 })
           .mockResolvedValueOnce({ nextEventSeq: 9 }),
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ externalConversationId: null }),
       },
       message: {
         create: vi.fn().mockResolvedValue({ id: "message-1", seq: 4 }),
@@ -5080,6 +5081,7 @@ describe("sendUserMessage", () => {
           .fn()
           .mockResolvedValueOnce({ nextMessageSeq: 5 })
           .mockResolvedValueOnce({ nextEventSeq: 9 }),
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ externalConversationId: null }),
       },
       message: {
         create: vi.fn().mockResolvedValue({ id: "message-1", seq: 4 }),
@@ -5196,6 +5198,7 @@ describe("sendUserMessage", () => {
           .fn()
           .mockResolvedValueOnce({ nextMessageSeq: 5 })
           .mockResolvedValueOnce({ nextEventSeq: 9 }),
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ externalConversationId: null }),
       },
       message: {
         create: vi.fn().mockResolvedValue({ id: "message-1", seq: 4 }),
@@ -5287,9 +5290,12 @@ describe("claimSteering", () => {
       const tx = {
         $queryRaw: vi.fn(),
         run: {
-          findFirst: vi
-            .fn()
-            .mockResolvedValue({ id: "run-1", spaceId: "space-1", userId: "user-1" }),
+          findFirst: vi.fn().mockResolvedValue({
+            id: "run-1",
+            spaceId: "space-1",
+            userId: "user-1",
+            thread: { externalConversationId: null },
+          }),
           findUnique: vi.fn().mockResolvedValue({ status: "running", startedAt: null }),
         },
         thread: {
@@ -5332,7 +5338,12 @@ describe("claimSteering", () => {
     const tx = {
       $queryRaw: vi.fn(),
       run: {
-        findFirst: vi.fn().mockResolvedValue({ id: "run-1", spaceId: "space-1", userId: "user-1" }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: "run-1",
+          spaceId: "space-1",
+          userId: "user-1",
+          thread: { externalConversationId: null },
+        }),
         findUnique: vi.fn().mockResolvedValue({ status: "running", startedAt: null }),
       },
       thread: {
@@ -5496,6 +5507,7 @@ describe("claimSteering", () => {
             id: "run-1",
             trigger,
             sourceMessage: { blocks: [{ kind: "channel_message", channelId: "channel-1" }] },
+            thread: { externalConversationId: null },
           })),
         },
         steeringMessage: { findMany: vi.fn(async () => []), updateMany: vi.fn() },
@@ -5532,6 +5544,7 @@ describe("claimSteering", () => {
           id: "run-dm",
           trigger: "messaging",
           sourceMessage: { blocks: [{ kind: "text", text: "And privately?" }] },
+          thread: { externalConversationId: null },
         }),
       },
       steeringMessage: {
