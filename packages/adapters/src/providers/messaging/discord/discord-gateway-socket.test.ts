@@ -193,7 +193,9 @@ describe("the Discord Gateway connection", () => {
   it("closes its socket and resolves once it is told to stop", async () => {
     const info = vi.spyOn(getLogger(), "info");
     const { stop, closed } = connect();
-    await vi.waitFor(() => expect(gateway.sessions).toHaveLength(1));
+    await vi.waitFor(() =>
+      expect(info).toHaveBeenCalledWith("discord gateway ready", { shards: 1 }),
+    );
 
     stop.abort();
 

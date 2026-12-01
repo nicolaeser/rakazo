@@ -535,6 +535,31 @@ it.each([
   expect(f.disconnect).not.toHaveBeenCalled();
 });
 
+it.each([
+  [
+    "someone else takes its workspace over",
+    async (f: ReturnType<typeof fixture>) => {
+      const state = await begin(f);
+      heldElsewhere(f);
+      await f.manager.complete(actor, state, "code");
+    },
+  ],
+  [
+    "its holder moves it to another bot",
+    async (f: ReturnType<typeof fixture>) => {
+      await f.manager.setBot(actor, await connected(f), "bot-b");
+    },
+  ],
+])("leaves the chat app's side of a workspace alone when %s", async (_, change) => {
+  const f = fixture(true, shared);
+  const disconnect = vi.fn(async (_workspaceId: string, _signal: AbortSignal) => undefined);
+  Object.assign(f.provider, { disconnect });
+
+  await change(f);
+
+  expect(disconnect).not.toHaveBeenCalled();
+});
+
 /** A workspace of the shared registration that someone else connected. */
 function heldElsewhere(f: ReturnType<typeof fixture>) {
   f.setInstallation({

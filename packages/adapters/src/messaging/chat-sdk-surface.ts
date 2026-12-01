@@ -331,7 +331,8 @@ export class ChatSdkMessagingSurface implements MessagingSurface {
         await this.sink?.({ type: "workspace_removed", provider, workspaceId });
       };
       const run = async (signal: AbortSignal) => {
-        await this.ensureInitialized();
+        // This platform only: another one that cannot start must not keep it from receiving.
+        await mounted.chat.initialize();
         if (!signal.aborted) await listen(deliver, signal, workspaceRemoved);
       };
       return [{ key: provider, run }];

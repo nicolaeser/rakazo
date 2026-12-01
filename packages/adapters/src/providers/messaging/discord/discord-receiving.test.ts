@@ -19,6 +19,7 @@ const DIRECT = "100000000000000005";
 const BOT_ROLE = "100000000000000006";
 const OTHER_CHANNEL = "100000000000000007";
 const COLLEAGUE = "100000000000000008";
+const BOT_USER = "100000000000000010";
 const OTHER_GUILD = "100000000000000011";
 const OTHER_GUILD_CHANNEL = "100000000000000012";
 const DELETED_CHANNEL = "100000000000000013";
@@ -71,8 +72,8 @@ function fakeGateway() {
 }
 
 /** The session starts: Discord names the bot, then describes the server it is in. */
-function startSession(events: DiscordGatewayEvents) {
-  events.dispatch({ t: "READY", d: { user: me } });
+function startSession(events: DiscordGatewayEvents, user: Fields = me) {
+  events.dispatch({ t: "READY", d: { user } });
   events.dispatch({
     t: "GUILD_CREATE",
     d: {
@@ -367,6 +368,7 @@ describe("the Discord listener", () => {
   async function listening(
     deliver: (sent: { id: string; channel_id: string }) => Promise<Response>,
     timing: Partial<DiscordListenerTiming> = {},
+    user: Fields = me,
   ) {
     const gateway = fakeGateway();
     const listen = discordListener({
@@ -384,7 +386,7 @@ describe("the Discord listener", () => {
       removed,
     );
     const events = await gateway.opened;
-    startSession(events);
+    startSession(events, user);
     const send = (fields: Fields = {}) => {
       const sent = message(fields);
       events.dispatch({ t: "MESSAGE_CREATE", d: sent });
@@ -404,6 +406,26 @@ describe("the Discord listener", () => {
     await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(1));
     expect(deliver).toHaveBeenCalledTimes(3);
     expect(JSON.stringify(errors.mock.calls)).not.toContain("a secret plan");
+  });
+
+  it("hands over nothing the bot posted when its user id is not its application's", async () => {
+    const self = { ...me, id: BOT_USER };
+    const handed: string[] = [];
+    const { send } = await listening(
+      async ({ id }) => {
+        handed.push(id);
+        return ok();
+      },
+      {},
+      self,
+    );
+
+    send({ author: self });
+    const other = send();
+
+    // One channel hands its messages over in the order they arrived, so the bot's would come first.
+    await vi.waitFor(() => expect(handed).toContain(other));
+    expect(handed).toEqual([other]);
   });
 
   it("does not hand a message over again that was refused as it is", async () => {

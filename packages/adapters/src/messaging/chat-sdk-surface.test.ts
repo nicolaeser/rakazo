@@ -745,18 +745,20 @@ describe("ChatSdkMessagingSurface webhook plumbing", () => {
 
 describe("ChatSdkMessagingSurface held inbound connection", () => {
   /** A platform that receives over its own connection: `listen` hands out `deliver` and stays open. */
-  function listening(adapterOverrides: Partial<Adapter> = {}) {
+  function listening(adapterOverrides: Partial<Adapter> = {}, alongside: MessagingPlatform[] = []) {
     const open = deferred<(request: Request) => Promise<Response>>();
     const listen: MessagingPlatform["listen"] = async (deliver, signal) => {
       open.resolve(deliver);
       await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
     };
     const { platform, adapter } = createPlatform({ listen }, adapterOverrides);
-    const surface = new ChatSdkMessagingSurface([platform]);
+    const surface = new ChatSdkMessagingSurface([platform, ...alongside]);
     const stop = new AbortController();
     const [connection] = surface.inboundConnections();
     const closed = connection!.run(stop.signal);
-    return { surface, adapter, connection: connection!, deliver: open.promise, stop, closed };
+    // A run that fails before it listens fails the test at once instead of leaving it waiting.
+    const deliver = Promise.race([open.promise, closed.then(() => open.promise)]);
+    return { surface, adapter, connection: connection!, deliver, stop, closed };
   }
 
   it("feeds an event the connection received to the inbound sink until it is told to close", async () => {
@@ -773,6 +775,31 @@ describe("ChatSdkMessagingSurface held inbound connection", () => {
     expect(connection.key).toBe("mock");
     expect(response.status).toBe(200);
     expect(events).toMatchObject([{ type: "message", handle: "m-socket", content: "hello" }]);
+    stop.abort();
+    await expect(closed).resolves.toBeUndefined();
+  });
+
+  it("listens and feeds the sink while another platform cannot start", async () => {
+    const { platform: broken } = createPlatform(
+      { provider: "other" },
+      {
+        initialize: vi.fn(async () => {
+          throw new Error("token revoked");
+        }),
+      },
+    );
+    const { surface, deliver, stop, closed } = listening({}, [broken]);
+    const events: MessagingInboundEvent[] = [];
+    surface.onInbound(async (event) => {
+      events.push(event);
+    });
+
+    const response = await (await deliver)(
+      webhookRequest({ threadId: "mock:Duser:1", id: "m-alone", text: "hello" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(events).toMatchObject([{ type: "message", handle: "m-alone" }]);
     stop.abort();
     await expect(closed).resolves.toBeUndefined();
   });
