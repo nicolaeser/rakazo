@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import type { AdapterContext, MessagingInboundMessage } from "@rakazo/adapter-kit";
 import { deferred, flush } from "@rakazo/core/test-async";
 import { getLogger } from "@rakazo/logging";
@@ -533,6 +534,32 @@ describe("the Discord listener", () => {
 
     await expect(closed).resolves.toBeUndefined();
     expect(handed).toEqual([one]);
+  });
+
+  it("leaves nothing on the holder's signal once the connection was lost or could not be opened", async () => {
+    const holder = new AbortController();
+    stops.push(holder);
+    const opened: DiscordGatewayEvents[] = [];
+    const listen = (open: OpenDiscordGateway) =>
+      discordListener({ applicationId: BOT.applicationId, request, open })(
+        async () => ok(),
+        holder.signal,
+      );
+
+    const lost = listen(async (events) => {
+      opened.push(events);
+      return { shards: 1, close: async () => undefined };
+    });
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+    opened[0]!.lost(new Error("The Discord Gateway connection was lost"));
+    await expect(lost).rejects.toThrow("was lost");
+    await expect(
+      listen(async () => {
+        throw new Error("Discord refused the session");
+      }),
+    ).rejects.toThrow("refused");
+
+    expect(getEventListeners(holder.signal, "abort")).toEqual([]);
   });
 
   it("rejects with what ended the connection once the Gateway is lost", async () => {

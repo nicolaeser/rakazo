@@ -374,20 +374,34 @@ export function discordListener(options: {
       if (asRecord(role.tags)?.bot_id === bot.id) botRoles.set(guildId, role.id);
     };
 
-    let lost: (error: Error) => void = () => undefined;
-    const ended = new Promise<Error | undefined>((resolve) => {
-      lost = resolve;
-      signal.addEventListener("abort", () => resolve(undefined), { once: true });
-    });
+    /** What ended the connection by itself; `wake` ends the wait for it. */
+    let failure: Error | undefined;
+    let wake: () => void = () => undefined;
     let connection: Awaited<ReturnType<OpenDiscordGateway>>;
     try {
-      connection = await open({ dispatch, lost: (error) => lost(error) }, signal);
+      connection = await open(
+        {
+          dispatch,
+          lost: (error) => {
+            failure ??= error;
+            wake();
+          },
+        },
+        signal,
+      );
     } catch (error) {
       if (signal.aborted) return;
       throw error;
     }
     getLogger().info("discord gateway ready", { shards: connection.shards });
-    const failure = signal.aborted ? undefined : await ended;
+    if (!failure && !signal.aborted) {
+      // The holder's signal outlives this connection, so nothing of it stays on the signal.
+      await new Promise<void>((resolve) => {
+        wake = () => resolve();
+        signal.addEventListener("abort", wake, { once: true });
+      });
+      signal.removeEventListener("abort", wake);
+    }
 
     taking = false;
     draining.abort();
