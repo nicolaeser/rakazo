@@ -50,23 +50,22 @@ Your personal chat is answered by your own bot once you link one. Until then, yo
 organization's bot answers it if the person who connected the organization turned that on (see
 below); otherwise it does not answer ordinary messages.
 
-To use a bot in channels and group chats, the organization has to be connected. Only an owner of the
-Space you have open sees **Add Microsoft Teams organization** in **Settings → Messaging**. The
+To use a bot in channels and group chats, the organization has to be connected. Only an owner of
+the Space you have open sees **Add Microsoft Teams organization** in **Settings → Messaging**. The
 organization that runs your server's Teams app connects only for an owner who is also a server
 admin, chosen by your operator. On most servers that is the only organization, so only a server
-admin sees the button. Choose it and sign in with your Microsoft work account. The sign-in finishes in the Rakazo web app, so on
-mobile, sign in to Rakazo in the browser it opens if asked, then return to the app. The organization
-is then listed with the bot that answers its channels and group chats: your first bot in the Space
-you had open. Add the app to a team or a group chat and mention it. In a channel it replies in the
-thread of the message it answers; in a group chat it replies in the chat. Without a connection,
-channels and group chats get no answer, unless yours is your operator's own organization and they
-set a bot to answer its rooms.
+admin sees the button. Choose it and sign in with your Microsoft work account. The sign-in finishes
+in the Rakazo web app, so on mobile, sign in to Rakazo in the browser it opens if asked, then return
+to the app. The organization is then listed with the bot that answers its channels and group chats:
+your first bot in the Space you had open. Add the app to a team or a group chat and mention it. In a
+channel it replies in the thread of the message it answers; in a group chat it replies in the chat.
+Without a connection, channels and group chats get no answer, unless yours is your operator's own
+organization and they set a bot to answer its rooms.
 
 The person who connects an organization holds it, and anyone else who tries sees
 **Could not connect**. A server admin is the exception: connecting an organization someone else
 holds takes it over. The earlier holder's connection ends, and the organization's channels and
-group chats start again with the admin's bot. Whoever holds an organization keeps it, with the
-menu below, if they later stop being the Space's owner or a server admin.
+group chats start again with the admin's bot.
 
 The menu on the organization's row has the rest:
 
@@ -79,6 +78,10 @@ The menu on the organization's row has the rest:
   bot: everyone in its Space can read them, and the work runs on the account of the bot's owner.
 - **Disconnect** gives the organization up. That stops replies in its channels and group chats;
   personal chats that people linked keep working.
+
+Changing the bot and turning on **Answer unlinked DMs** take what connecting the organization
+takes. If you could not connect it today, for example because you are no longer a server admin, it
+keeps answering as it does, and you can still turn unlinked DMs off or disconnect it.
 
 Teammates only need to mention the app. To message a bot of their own, each links their own
 personal chat as above. The bot uses its memory and notes only for your own messages, once you

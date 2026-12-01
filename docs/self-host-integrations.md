@@ -311,20 +311,20 @@ an owner of the Space they have open sees that button. The registration's own or
 one `TEAMS_APP_TENANT_ID` names, also takes a server admin: a verified account listed in
 `RAKAZO_ADMIN_EMAILS`. With a single-tenant registration, the default, that is the only
 organization, so only server admins see the button; with none listed, nobody can connect, and the
-API logs a warning at startup. Everyone else links their personal chat with a
-code; that button reads **Link DMs** where Teams has other rows and **Connect** where it has none.
+API logs a warning at startup. Everyone else links their personal chat with a code; that button
+reads **Link DMs** where Teams has other rows and **Connect** where it has none.
 
 The organization answers as the first bot of whoever connected it, in the space they have open.
 The first one holds it: anyone else sees **Could not connect**, except a server admin, who takes it
 over. The earlier holder's connection then ends, and the organization's channels and group chats
-start again under the admin's bot. The connection lasts while its holder stays a member of that
-space and the bot stays active.
+start again under the admin's bot. A holder who leaves the space loses the connection. While its
+bot is archived, the organization's rooms get no answer and nobody else can connect it, except a
+server admin; the holder can still move it to another bot or disconnect it.
 
-Being the Space's owner, and a server admin for the registration's own organization, is checked
-when someone connects, not afterwards. A holder who later stops being either keeps the
-connection and its menu until they disconnect or a server admin takes it over. While a holder
-has left the space or archived the bot, the organization's rooms get no answer and nobody else
-can connect it, except a server admin.
+Moving the connection to another bot and turning on **Answer unlinked DMs** take what connecting
+takes: an owner of the space, and a server admin for the registration's own organization. A holder
+who could not connect the organization today, such as one who is no longer a server admin, keeps
+the connection as it is and can still turn unlinked DMs off or disconnect it.
 
 The menu on the organization's row holds the rest, for its holder:
 
