@@ -405,7 +405,11 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
     const response = await route.fetch();
     const payload = await response.json();
     ownBot.resolve(payload.json[0]);
-    payload.json.push({ ...payload.json[0], id: "bot-lead", name: "Lead" });
+    payload.json.push(
+      { ...payload.json[0], id: "bot-lead", name: "Lead" },
+      // A teammate's bot in the same Space, which is not the person's to pick.
+      { ...payload.json[0], id: "bot-teammate", name: "Dana's Helper", mine: false },
+    );
     await route.fulfill({
       response,
       contentType: "application/json",
@@ -442,6 +446,7 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   ).not.toBeChecked();
   await page.getByRole("menuitem", { name: "Change bot", exact: true }).hover();
   await expect(page.getByRole("menuitem", { name: "Lead", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Dana's Helper", exact: true })).toHaveCount(0);
   await captureScreenshot(page, testInfo, "messaging-teams-organization-menu");
   await page.getByRole("menuitem", { name: "Lead", exact: true }).click();
   await expect(settings.getByText("Contoso, Lead")).toBeVisible();

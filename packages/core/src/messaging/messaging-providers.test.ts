@@ -4,6 +4,7 @@ import {
   canChangeWorkspaceBot,
   connectableChatApps,
   isAvailableChatApp,
+  messagingBotChoices,
   messagingChatApps,
   messagingConnectOptions,
   messagingProviderLabel,
@@ -191,6 +192,23 @@ it("changes a connection's bot only where it can move and answers as one of the 
   expect(canChangeWorkspaceBot({ botId: "bot-1", botChangeable: true }, [bots[0]!])).toBe(false);
   // Its bot lives in another Space: these bots are not its choices.
   expect(canChangeWorkspaceBot({ botId: "bot-9", botChangeable: true }, bots)).toBe(false);
+  // A teammate's bot is no other bot to move it to.
+  expect(
+    canChangeWorkspaceBot({ botId: "bot-1", botChangeable: true }, [
+      { id: "bot-1", mine: true },
+      { id: "bot-2", mine: false },
+    ]),
+  ).toBe(false);
+});
+
+it("offers only a person's own bots, or every bot where the server does not say whose", () => {
+  expect(
+    messagingBotChoices([
+      { id: "bot-1", mine: true },
+      { id: "bot-2", mine: false },
+      { id: "bot-3" },
+    ]).map(({ id }) => id),
+  ).toEqual(["bot-1", "bot-3"]);
 });
 
 it("offers each chat app a routine can start from, or the first unavailable when there is none", () => {
