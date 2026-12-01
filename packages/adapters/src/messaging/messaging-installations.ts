@@ -203,11 +203,10 @@ export class MessagingInstallations implements MessagingInstallationStore {
         provider_workspaceId: { provider: session.provider, workspaceId: external.workspaceId },
       };
       const existing = await this.prisma.messagingInstallation.findUnique({ where });
+      // The person's own connection in this Space stays theirs whichever bot it answers as: signing
+      // in again renews it, and moving it to another bot is a change of bot.
       const heldElsewhere =
-        existing &&
-        (existing.spaceId !== session.spaceId ||
-          existing.userId !== session.userId ||
-          existing.botId !== session.botId);
+        existing && (existing.spaceId !== session.spaceId || existing.userId !== session.userId);
       if (heldElsewhere && !admin)
         throw new MessagingInstallRefusedError("Workspace is already connected");
       // A server admin takes over a workspace someone else holds: that connection ends, and the
@@ -243,7 +242,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
                 id,
                 spaceId: session.spaceId,
                 userId: session.userId,
-                botId: session.botId,
+                botId: kept.botId,
                 ciphertext: kept.ciphertext,
               },
               data: {

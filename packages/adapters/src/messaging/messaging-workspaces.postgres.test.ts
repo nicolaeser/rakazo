@@ -635,6 +635,18 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
     expect(await linkedChats()).toEqual(linked);
   });
 
+  it("renews an organization its holder moved to another bot when they sign in to it again", async () => {
+    const before = (await row("teams"))!;
+    expect(before.botId).not.toBe(bots[0]!);
+    // A sign-in starts with the holder's first bot, as the apps start it.
+    await connect(0, "teams");
+    expect(await row("teams")).toMatchObject({
+      id: before.id,
+      botId: before.botId,
+      answersDirectMessages: true,
+    });
+  });
+
   it("moves an organization to no bot but the holder's own", async () => {
     const before = (await row("teams"))!;
     await expect(workspaces.setBot(actors[0]!, before.id, bots[1]!)).rejects.toMatchObject({
@@ -697,30 +709,36 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
   });
 
   it("gives an organization to one of two server admins who take it over at once", async () => {
-    const before = (await row("teams"))!;
-    const taker = await anotherBot(0);
-    const other = await anotherBot(1);
-    admins.add(actors[0]!.userId).add(actors[1]!.userId);
-    const begin = async (index: number, botId: string) =>
-      new URL(
-        await runAsTenant(actors[index]!, () =>
-          workspaces.start(actors[index]!, { botId, provider: "teams" }),
+    await asPlainMember(async (member, botId) => {
+      // Held by neither of them: their own sign-in would renew it rather than take it over.
+      await system.messagingInstallation.deleteMany({
+        where: { provider: "teams", workspaceId: TENANT },
+      });
+      const before = await earlierConnection(member, botId, TENANT);
+      const taker = await anotherBot(0);
+      const other = await anotherBot(1);
+      admins.add(actors[1]!.userId);
+      const begin = async (index: number, chosen: string) =>
+        new URL(
+          await runAsTenant(actors[index]!, () =>
+            workspaces.start(actors[index]!, { botId: chosen, provider: "teams" }),
+          ),
+        ).searchParams.get("state")!;
+      const states = [await begin(0, taker.id), await begin(1, other.id)];
+
+      const results = await afterAllRead(
+        states.map(
+          (started, index) => () => workspaces.complete(actors[index]!, started, "fake-code"),
         ),
-      ).searchParams.get("state")!;
-    const states = [await begin(0, taker.id), await begin(1, other.id)];
+      );
 
-    const results = await afterAllRead(
-      states.map(
-        (started, index) => () => workspaces.complete(actors[index]!, started, "fake-code"),
-      ),
-    );
-
-    const refused = results.filter((result) => result.status === "rejected");
-    expect(refused.map((result) => result.reason)).toEqual([
-      expect.any(MessagingInstallRefusedError),
-    ]);
-    const after = (await row("teams"))!;
-    expect(after.id).not.toBe(before.id);
-    expect([taker.id, other.id]).toContain(after.botId);
+      const refused = results.filter((result) => result.status === "rejected");
+      expect(refused.map((result) => result.reason)).toEqual([
+        expect.any(MessagingInstallRefusedError),
+      ]);
+      const after = (await row("teams"))!;
+      expect(after.id).not.toBe(before);
+      expect([taker.id, other.id]).toContain(after.botId);
+    });
   });
 });

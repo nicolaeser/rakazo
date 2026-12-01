@@ -330,7 +330,8 @@ The menu on the organization's row holds the rest, for its holder:
 
 - **Change bot** moves the connection to another of the holder's bots in the same space. Its
   channels and group chats start again with that bot; the earlier conversations stay with the old
-  bot as history.
+  bot as history. When the holder signs in to the organization again, the connection keeps that
+  bot.
 - **Answer unlinked DMs** has the organization's bot answer the personal chats of people in the
   organization who linked no bot of their own. It is off until the holder turns it on. Someone who
   links their own bot is answered by it from then on. Those chats belong to the organization's
