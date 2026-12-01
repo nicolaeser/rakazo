@@ -35,6 +35,8 @@ export const BotSchema = z.object({
   meetingsEnabled: z.boolean().optional(),
   id: Id,
   spaceId: Id,
+  /** Whether the bot is the viewer's own rather than a teammate's. Absent on older servers. */
+  mine: z.boolean().optional(),
   name: z.string(),
   /** Always empty; installed mobile apps still read it. */
   title: z.string(),
