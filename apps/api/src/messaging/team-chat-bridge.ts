@@ -76,7 +76,8 @@ export class TeamChatBridge {
         ? "observed"
         : "received";
     const recorded = await this.record(conversation, message, status);
-    if (message.kind !== "ambient") {
+    // An automated sender reads no receipt, and one posting in bulk would make each post a request.
+    if (message.kind !== "ambient" && !message.senderIsBot) {
       const externalMessageId = recorded.id;
       this.deps.acknowledge?.(message.conversationId, message.eventId, () =>
         this.handled(externalMessageId),
