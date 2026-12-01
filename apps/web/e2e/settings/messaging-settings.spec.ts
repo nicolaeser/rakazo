@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { deferred } from "@rakazo/core/test-async";
 import { captureScreenshot, completeOnboarding, signup } from "../helpers/helpers";
 
 test.afterEach(async ({ page }) => {
-  // Polling can leave a route.fetch response in use when the assertions finish.
-  await page.unrouteAll({ behavior: "wait" });
+  // Not "wait": a refresh still in flight when the assertions finish can be aborted by the page,
+  // and its handler's fulfill() then fails on a route that is already handled.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 /**
@@ -376,12 +378,9 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   await completeOnboarding(page);
   // Routed after onboarding, which reads the list too, so the organization can wait for the
   // person's own bot and its menu can offer their other one.
-  let ownBot!: (bot: { id: string; name: string }) => void;
-  const ownBotListed = new Promise<{ id: string; name: string }>((resolve) => {
-    ownBot = resolve;
-  });
+  const ownBot = deferred<{ id: string; name: string }>();
   await page.route("**/rpc/messaging/installations/list", async (route) => {
-    const bot = await ownBotListed;
+    const bot = await ownBot.promise;
     if (!organization.botId) organization = { ...organization, botId: bot.id, botName: bot.name };
     await route.fulfill(
       fixture({
@@ -406,8 +405,12 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   await page.route("**/rpc/bots/list", async (route) => {
     const response = await route.fetch();
     const payload = await response.json();
-    ownBot(payload.json[0]);
-    payload.json.push({ ...payload.json[0], id: "bot-lead", name: "Lead" });
+    ownBot.resolve(payload.json[0]);
+    payload.json.push(
+      { ...payload.json[0], id: "bot-lead", name: "Lead" },
+      // A teammate's bot in the same Space, which is not the person's to pick.
+      { ...payload.json[0], id: "bot-teammate", name: "Dana's Helper", mine: false },
+    );
     await route.fulfill({
       response,
       contentType: "application/json",
@@ -419,7 +422,7 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   await page.getByTestId("settings-nav-messaging").click();
   const settings = page.getByTestId("messaging-settings");
   // The connected organization, Teams' own DM link, and adding another, each on its own row.
-  const { name: ownBotName } = await ownBotListed;
+  const { name: ownBotName } = await ownBot.promise;
   await expect(settings.getByText(`Contoso, ${ownBotName}`)).toBeVisible();
   await expect(settings.getByRole("button", { name: "Link DMs", exact: true })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Connect Slack", exact: true })).toBeEnabled();
@@ -444,6 +447,7 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   ).not.toBeChecked();
   await page.getByRole("menuitem", { name: "Change bot", exact: true }).hover();
   await expect(page.getByRole("menuitem", { name: "Lead", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Dana's Helper", exact: true })).toHaveCount(0);
   await captureScreenshot(page, testInfo, "messaging-teams-organization-menu");
   await page.getByRole("menuitem", { name: "Lead", exact: true }).click();
   await expect(settings.getByText("Contoso, Lead")).toBeVisible();
@@ -565,4 +569,20 @@ test("Discord links DMs with a code and adds servers through its own page", asyn
   await expect(page.getByRole("menuitem", { name: "Disconnect", exact: true })).toBeVisible();
   await expect(page.getByRole("menuitemcheckbox", { name: "Answer unlinked DMs" })).toHaveCount(0);
   await captureScreenshot(page, testInfo, "messaging-discord-server-menu");
+});
+
+test("a workspace sign-in the server refuses says why", async ({ page }, testInfo) => {
+  const reason = "Only a server admin can connect this organization.";
+  await page.route("**/rpc/messaging/installations/complete", (route) =>
+    route.fulfill({
+      status: 403,
+      json: { json: { defined: false, code: "FORBIDDEN", status: 403, message: reason } },
+    }),
+  );
+  const stamp = Date.now();
+  await signup(page, `teams-refused-${stamp}@rakazo.test`, "password12", `Refused ${stamp}`);
+  await page.goto("/messaging/teams/callback?state=fake-state&code=fake-code");
+  await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  await expect(page.getByText("Could not connect", { exact: true })).toBeHidden();
+  await captureScreenshot(page, testInfo, "messaging-connection-refused");
 });

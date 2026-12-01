@@ -239,17 +239,29 @@ export function messagingChatApps<Identity extends { provider: string }>(input: 
 }
 
 /**
+ * The open Space's bots a person may pick for their own chat connections: moving a workspace and
+ * linking direct messages both take only a bot of theirs. Every bot where the server does not say
+ * whose it is.
+ */
+export function messagingBotChoices<Bot extends { mine?: boolean | undefined }>(
+  bots: readonly Bot[],
+): Bot[] {
+  return bots.filter((bot) => bot.mine !== false);
+}
+
+/**
  * Whether a connected workspace's "Change bot" offers the open Space's `bots`: it can move, there
- * is another to move to, and it answers as one of them. A connection whose bot is not among them
- * lives in another Space, whose bots these are not.
+ * is another of the person's own to move to, and it answers as one of them. A connection whose bot
+ * is not among them lives in another Space, whose bots these are not.
  */
 export function canChangeWorkspaceBot(
   installation: { botId: string; botChangeable?: boolean | undefined },
-  bots: readonly { id: string }[],
+  bots: readonly { id: string; mine?: boolean | undefined }[],
 ): boolean {
+  const choices = messagingBotChoices(bots);
   return (
     Boolean(installation.botChangeable) &&
-    bots.length > 1 &&
-    bots.some((bot) => bot.id === installation.botId)
+    choices.length > 1 &&
+    choices.some((bot) => bot.id === installation.botId)
   );
 }

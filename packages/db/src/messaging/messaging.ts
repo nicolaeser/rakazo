@@ -310,16 +310,23 @@ export async function redeemMessagingLinkCode(
   }
 }
 
+const TEAM_CHAT_RUN_NONCE = "teamchat:";
+
 /** Run nonce of a team-chat message: `teamchat:<provider>:<provider event id>`. */
 export function teamChatRunClientNonce(provider: string, providerEventId: string): string {
-  return `teamchat:${provider}:${providerEventId}`;
+  return `${TEAM_CHAT_RUN_NONCE}${provider}:${providerEventId}`;
+}
+
+/** Whether a nonce is a team-chat message's run nonce, of any chat app. */
+export function isTeamChatRunClientNonce(nonce: string | null | undefined): boolean {
+  return nonce?.startsWith(TEAM_CHAT_RUN_NONCE) === true;
 }
 
 /**
  * The other messages a team-chat run answers alongside its waking one, or null when the batch
  * predates recording them.
  */
-function teamChatBatchMessageIds(batchContext: string | null): string[] | null {
+export function teamChatBatchMessageIds(batchContext: string | null): string[] | null {
   if (!batchContext) return [];
   try {
     const ids = (JSON.parse(batchContext) as { messageIds?: unknown } | null)?.messageIds;

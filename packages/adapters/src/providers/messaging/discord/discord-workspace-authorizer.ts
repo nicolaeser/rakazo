@@ -87,7 +87,7 @@ export class DiscordWorkspaceAuthorizer implements MessagingWorkspaceAuthorizer 
     // A code that expired, was already used, or was issued to another application or redirect;
     // adding the bot again gets a fresh one.
     if (response.status === 400 && result?.error === "invalid_grant")
-      throw new MessagingInstallRefusedError(FAILED);
+      throw MessagingInstallRefusedError.expired();
     // The answer also holds an access token for the person's account. With no scope beyond
     // `bot` it grants nothing, and it is never read, kept or logged.
     const guild = response.ok ? result?.guild : undefined;

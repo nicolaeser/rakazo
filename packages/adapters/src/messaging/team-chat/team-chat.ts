@@ -259,6 +259,10 @@ export class TeamChat {
       )
       .slice(-ATTACHMENT_MAX_COUNT);
     const link = (runId: string) => ({ status: "running", runId });
+    // One person's chat with a connected organization's bot runs one turn at a time: a message
+    // sent while one works waits, and the run after it answers everything that waited.
+    const oneAtATime =
+      message.kind === "direct" && installationOfRoomKey(conversation.externalKey) !== undefined;
     let sent: Awaited<ReturnType<TeamChatDeps["events"]["sendUserMessage"]>>;
     try {
       sent = await this.deps.events.sendUserMessage({
@@ -271,12 +275,12 @@ export class TeamChat {
         trigger: "messaging",
         clientNonce: teamChatRunClientNonce(conversation.provider, message.providerEventId),
         linkMessageToRun: true,
-        allowParallelRun: true,
-        claim: async (tx, { runId }) => {
+        allowParallelRun: !oneAtATime,
+        claim: async (tx, { runId, busy }) => {
           if (!runId) return false;
           const claimed = await tx.externalMessage.updateMany({
             where: { id: message.id, status: { in: from } },
-            data: link(runId),
+            data: busy ? { status: "waiting" } : link(runId),
           });
           if (claimed.count !== 1) return false;
           await this.deps.jobs.cancelIn(tx, teamChatEngageJobKey(message.id));
@@ -301,6 +305,8 @@ export class TeamChat {
       return;
     }
     if (!sent.runId) throw new Error("Team chat message did not create an agent run");
+    // It waits for the run at work, whose end starts the run that answers it.
+    if (!sent.taskId) return;
     // A replayed send skipped its claim; one that committed without the link is linked now.
     await this.settle(message.id, from, link(sent.runId), { runId: null });
     await wakeRun(this.deps.jobs, sent.runId);

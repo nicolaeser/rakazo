@@ -15,10 +15,13 @@ import {
   asSystem,
   createDb,
   createThreadEvents,
+  expireStuckRun,
   issueMessagingLinkCode,
   provisionMessagingIdentity,
   runAsSystem,
   runAsTenant,
+  THREAD_LOCK_TRANSACTION_OPTIONS,
+  teamChatRunClientNonce,
 } from "@rakazo/db";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,8 +66,6 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
   /** Everyone given an account here, removed with their Spaces at the end. */
   const people: Person[] = [];
   const stops: Array<() => Promise<void>> = [];
-  /** The accounts the deployment names as its server admins. */
-  const admins = new Set<string>();
   let lastActivityId = Date.now();
   const posted: Array<{ conversationId: string; serviceUrl: string; text: string }> = [];
   const jobs = {
@@ -244,6 +245,53 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
     await delivery.deliverRun(message.runId!);
   }
 
+  /** The run a message is answered by, once one is. */
+  const runOf = async (providerEventId: string) =>
+    (
+      await system.externalMessage.findFirstOrThrow({
+        where: { providerEventId, runId: { not: null } },
+        select: { runId: true },
+      })
+    ).runId!;
+
+  /**
+   * A worker runs `runId` as the executor does: it reads the messages handed to it, says `text`
+   * and ends, and its answer is delivered. Returns the run nonces of the messages it read.
+   */
+  async function finish(runId: string, text: string) {
+    const run = await system.run.update({
+      where: { id: runId },
+      data: { status: "running", startedAt: new Date(), leaseOwner: "fake-worker", leaseFence: 1 },
+    });
+    const attempt = await system.attempt.create({ data: { runId, fence: 1, status: "running" } });
+    const lease = {
+      threadId: run.threadId,
+      botId: run.botId,
+      runId,
+      leaseOwner: "fake-worker",
+      leaseFence: 1,
+    };
+    const events = createThreadEvents(db.prisma);
+    const read = await runAsTenant(run, () => events.claimSteering({ ...lease, seenIds: [] }));
+    await runAsTenant(run, () =>
+      events.finalizeRun({
+        ...lease,
+        spaceId: run.spaceId,
+        taskId: run.taskId,
+        attemptId: attempt.id,
+        outcome: "completed",
+        blocks: [{ kind: "text", text }],
+      }),
+    );
+    await delivery.deliverRun(runId);
+    const sources = await system.message.findMany({
+      where: { id: { in: read.map(({ messageId }) => messageId) } },
+      select: { clientNonce: true },
+      orderBy: { seq: "asc" },
+    });
+    return sources.map(({ clientNonce }) => clientNonce);
+  }
+
   beforeAll(async () => {
     db = createDb(databaseUrl!);
     system = asSystem(db.prisma);
@@ -308,7 +356,8 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
       config,
       surface,
       jobs,
-      { named: true, includes: async (userId) => admins.has(userId) },
+      // Everyone here is a server admin: only one connects an organization.
+      { named: true, includes: async () => true },
     );
     messaging = composed.messaging!;
     workspaces = composed.installations!;
@@ -546,7 +595,7 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
         userId: owner.userId,
         messages: [
           { providerEventId: asked, kind: "direct", replyThreadId: null, status: "running" },
-          { providerEventId: next, kind: "direct", replyThreadId: null, status: "running" },
+          { providerEventId: next, kind: "direct", replyThreadId: null, status: "waiting" },
         ],
       },
     ]);
@@ -558,6 +607,113 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
     expect(posted).toEqual([
       { conversationId: chat, serviceUrl: SERVICE_URL, text: "Two things." },
     ]);
+  });
+
+  it("answers what a person writes while their organization's bot works with one more answer", async () => {
+    const organization = randomUUID();
+    const { from, chat } = stranger();
+    const post = await runtime();
+    await connectAnswering(owner, organization);
+    const asked = await post(directMessage(organization, from, chat));
+    const second = await post(directMessage(organization, from, chat));
+    const third = await post(directMessage(organization, from, chat));
+
+    const working = await runOf(asked);
+    expect(await finish(working, "First answer.")).toEqual([]);
+    const followUp = await runOf(third);
+    expect(await finish(followUp, "Both answered.")).toEqual([
+      teamChatRunClientNonce("teams", second),
+      teamChatRunClientNonce("teams", third),
+    ]);
+
+    expect(posted).toEqual([
+      { conversationId: chat, serviceUrl: SERVICE_URL, text: "First answer." },
+      { conversationId: chat, serviceUrl: SERVICE_URL, text: "Both answered." },
+    ]);
+    const [conversation] = await directChats(organization, from);
+    expect(conversation?.messages.map(({ status }) => status)).toEqual([
+      "delivered",
+      "delivered",
+      "delivered",
+    ]);
+    expect(
+      await system.run.count({
+        where: { thread: { externalConversation: { externalKey: conversation?.externalKey } } },
+      }),
+    ).toBe(2);
+  });
+
+  it("answers a person's message that arrives just as their bot's run ends", async () => {
+    const organization = randomUUID();
+    const { from, chat } = stranger();
+    const post = await runtime();
+    await connectAnswering(owner, organization);
+    const asked = await post(directMessage(organization, from, chat));
+
+    const [late] = await Promise.all([
+      post(directMessage(organization, from, chat)),
+      finish(await runOf(asked), "First answer."),
+    ]);
+    await finish(await runOf(late), "Late answer.");
+
+    expect(posted).toEqual([
+      { conversationId: chat, serviceUrl: SERVICE_URL, text: "First answer." },
+      { conversationId: chat, serviceUrl: SERVICE_URL, text: "Late answer." },
+    ]);
+  });
+
+  it("answers a person's waiting message when the run meant to answer it never starts", async () => {
+    const organization = randomUUID();
+    const { from, chat } = stranger();
+    const post = await runtime();
+    await connectAnswering(owner, organization);
+    const asked = await post(directMessage(organization, from, chat));
+    const waited = await post(directMessage(organization, from, chat));
+    await finish(await runOf(asked), "First answer.");
+    const stalled = await system.run.findUniqueOrThrow({ where: { id: await runOf(waited) } });
+
+    // The stuck-work sweep cancels it, and its reply job then runs at once.
+    const expired = await runAsSystem("expire a stalled run", () =>
+      db.prisma.$transaction(
+        (tx) =>
+          expireStuckRun(tx, {
+            runId: stalled.id,
+            threadId: stalled.threadId,
+            status: "queued",
+            updatedAt: stalled.updatedAt,
+            now: new Date(),
+          }),
+        THREAD_LOCK_TRANSACTION_OPTIONS,
+      ),
+    );
+    await delivery.deliverRun(stalled.id);
+    const replacement = await runOf(waited);
+    expect(replacement).toBe(expired?.continuationRunId);
+    await finish(replacement, "Second answer.");
+
+    expect(posted).toEqual([
+      { conversationId: chat, serviceUrl: SERVICE_URL, text: "First answer." },
+      { conversationId: chat, serviceUrl: SERVICE_URL, text: "Second answer." },
+    ]);
+  });
+
+  it("keeps one person's waiting messages from holding up another person of the same organization", async () => {
+    const organization = randomUUID();
+    const first = stranger();
+    const other = stranger();
+    const post = await runtime();
+    await connectAnswering(owner, organization);
+    await post(directMessage(organization, first.from, first.chat));
+    await post(directMessage(organization, first.from, first.chat));
+
+    await post(directMessage(organization, other.from, other.chat));
+
+    const statuses = async (from: string) =>
+      (await directChats(organization, from)).flatMap(({ messages }) =>
+        messages.map(({ status }) => status),
+      );
+    expect(await statuses(first.from)).toEqual(["running", "waiting"]);
+    expect(await statuses(other.from)).toEqual(["running"]);
   });
 
   it("leaves that person unanswered while the connection is not set to answer direct messages", async () => {
@@ -632,7 +788,6 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
     const earlier = await connect(member, organization);
     const before = await post(channelPost(organization, channel));
 
-    admins.add(operator.userId);
     const taken = await connect(operator, organization);
     const after = await post(channelPost(organization, channel));
     await answer(before, "Too late.");

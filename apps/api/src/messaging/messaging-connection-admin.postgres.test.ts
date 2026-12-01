@@ -33,6 +33,8 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
   const home = randomUUID();
   const adminEmail = `fake-admin-${randomUUID()}@example.test`;
   const secondAdminEmail = `fake-admin-${randomUUID()}@example.test`;
+  /** The deployment's `RAKAZO_ADMIN_EMAILS`, read as each request asks. */
+  const adminEmails = [adminEmail, secondAdminEmail];
   let db: ReturnType<typeof createDb>;
   let system: PrismaClient;
   let handler: RPCHandler<Record<string, unknown>>;
@@ -88,7 +90,7 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
       config,
       new ChatSdkMessagingSurface(messagingPlatformsFromEnv(config)),
       jobs,
-      serverAdmins({ prisma: db.prisma, env: { adminEmails: [adminEmail, secondAdminEmail] } }),
+      serverAdmins({ prisma: db.prisma, env: { adminEmails } }),
     );
     const deps = { prisma: db.prisma, messagingInstallations: installations, env: {} };
     // As the app does, so domain errors answer with their own status.
@@ -158,6 +160,13 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
     return { actor, botId: (await bot(actor, "First")).id };
   }
 
+  /** As `person`, named a server admin: the only one who connects an organization. */
+  function admin(): Promise<Person> {
+    const email = `fake-admin-${randomUUID()}@example.test`;
+    adminEmails.push(email);
+    return person(email);
+  }
+
   /** Signs in with Microsoft to `organization` and finishes as the same person. */
   async function connect(who: Person, organization: string) {
     const started = await call(who.actor, "messaging/installations/start", { provider: "teams" });
@@ -175,28 +184,29 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
   const status = async (actor: Actor) =>
     (await call(actor, "messaging/installations/list")).json as MessagingInstallationsStatus;
 
-  it("connects the registration's own organization for a named server admin only once their email is verified", async () => {
+  it("connects any organization for a named server admin only once their email is verified", async () => {
+    const organization = randomUUID();
     const owner = await person();
-    const admin = await person(adminEmail);
-    await system.user.update({ where: { id: admin.actor.userId }, data: { emailVerified: false } });
+    const named = await person(adminEmail);
+    await system.user.update({ where: { id: named.actor.userId }, data: { emailVerified: false } });
 
-    const asOwner = await connect(owner, home);
-    const unverified = await connect(admin, home);
-    const before = await connectionOf(home);
-    await system.user.update({ where: { id: admin.actor.userId }, data: { emailVerified: true } });
-    const verified = await connect(admin, home);
+    const asOwner = await connect(owner, organization);
+    const unverified = await connect(named, organization);
+    const before = await connectionOf(organization);
+    await system.user.update({ where: { id: named.actor.userId }, data: { emailVerified: true } });
+    const verified = await connect(named, organization);
 
-    expect([asOwner.status, unverified.status, verified.status]).toEqual([400, 400, 200]);
+    expect([asOwner.status, unverified.status, verified.status]).toEqual([403, 403, 200]);
     expect(before).toBeNull();
-    expect(await connectionOf(home)).toMatchObject({
-      userId: admin.actor.userId,
-      botId: admin.botId,
+    expect(await connectionOf(organization)).toMatchObject({
+      userId: named.actor.userId,
+      botId: named.botId,
     });
   });
 
   it("lets the holder set direct messages and change the bot, and returns the connection under its new id", async () => {
     const organization = randomUUID();
-    const holder = await person();
+    const holder = await admin();
     const second = await bot(holder.actor, "Second");
     expect((await connect(holder, organization)).status).toBe(200);
     const [first] = (await status(holder.actor)).installations;
@@ -228,7 +238,7 @@ describe.skipIf(!databaseUrl)("organization connections through the router (Post
 
   it("answers someone who learned another person's connection id as if it did not exist", async () => {
     const organization = randomUUID();
-    const holder = await person();
+    const holder = await admin();
     const intruder = await person();
     expect((await connect(holder, organization)).status).toBe(200);
     const held = (await connectionOf(organization))!;

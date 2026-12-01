@@ -507,6 +507,31 @@ it("moves an organization to another bot and reads it again under its new id", a
   expect(container.textContent).toContain("Contoso, Lead");
 });
 
+it("offers a teammate's bot in none of its bot menus", async () => {
+  responses["bots/list"] = [
+    { id: "bot-1", name: "Chief", mine: true },
+    { id: "bot-2", name: "Lead", mine: true },
+    { id: "bot-3", name: "Dana's Helper", mine: false },
+  ];
+  responses["messaging/status"] = {
+    enabled: true,
+    providers: ["teams", "sendblue"],
+    identities: [
+      { id: "mi-1", provider: "teams", botId: "bot-1", botName: "Chief", address: "T1:U1" },
+    ],
+  };
+  responses["messaging/installations/list"] = {
+    available: false,
+    providers: [teamsApp],
+    installations: [{ ...contoso, botChangeable: true }],
+  };
+  await act(async () => root.render(<MessagingSettings />));
+  expect(organizationAction("Contoso", "Lead")).toBeDefined();
+  expect(organizationAction("T1:U1", "Lead")).toBeDefined();
+  expect(button("iMessage", "Lead")).toBeDefined();
+  expect(container.textContent).not.toContain("Dana's Helper");
+});
+
 it("turns on an organization's bot answering unlinked DMs from its menu", async () => {
   responses["messaging/status"] = { enabled: true, providers: ["teams"], identities: [] };
   responses["messaging/installations/list"] = {
@@ -894,6 +919,10 @@ it("moves a linked app to another bot with a code instead of unlinking it", asyn
 });
 
 it("unlinks a linked app from its row's menu", async () => {
+  responses["bots/list"] = [
+    { id: "bot-1", name: "Chief", mine: true },
+    { id: "bot-3", name: "Dana's Helper", mine: false },
+  ];
   responses["messaging/status"] = {
     enabled: true,
     providers: ["sendblue"],
@@ -902,7 +931,7 @@ it("unlinks a linked app from its row's menu", async () => {
     ],
   };
   await act(async () => root.render(<MessagingSettings />));
-  // A single bot leaves nothing to change: Unlink is the menu's one action.
+  // A single bot of their own leaves nothing to change: Unlink is the menu's one action.
   expect(() => button("iMessage", "Change bot")).toThrow();
   await press("iMessage", "Unlink");
   expect(rpc).toHaveBeenCalledWith(

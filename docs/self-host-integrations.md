@@ -255,10 +255,10 @@ model for that decision, set both `TEAM_CHAT_JUDGE_PROVIDER` and `TEAM_CHAT_JUDG
 One bot registration serves the whole deployment, not one Rakazo account, space, or bot. Each
 person links their own Teams personal chat to one of their bots with a code,
 and replies use that linked conversation, including after a server restart. Channels and group
-chats are team conversations, as in a Slack workspace: an owner of a Space connects a Microsoft
-365 organization from Messaging settings by signing in with Microsoft, and that organization's
-channels and group chats answer as their bot. The registration's own organization also takes a
-server admin. Teams rooms are never linked person by person.
+chats are team conversations, as in a Slack workspace: a server admin who owns a Space connects a
+Microsoft 365 organization from Messaging settings by signing in with Microsoft, and that
+organization's channels and group chats answer as their bot. Teams rooms are never linked person
+by person.
 
 Set these on the API and worker:
 
@@ -308,35 +308,37 @@ needed.
 
 Someone then connects from **Settings → Messaging** by choosing
 **Add Microsoft Teams organization** and signing in with a Microsoft work or school account. Only
-an owner of the Space they have open sees that button. The registration's own organization, the
-one `TEAMS_APP_TENANT_ID` names, also takes a server admin: a verified account listed in
-`RAKAZO_ADMIN_EMAILS`. With a single-tenant registration, the default, that is the only
-organization, so only server admins see the button; with none listed, nobody can connect, and the
-API logs a warning at startup. Everyone else links their personal chat with a
-code; that button reads **Link DMs** where Teams has other rows and **Connect** where it has none.
+a server admin, a verified account listed in `RAKAZO_ADMIN_EMAILS`, who is also an owner of the
+Space they have open sees that button, for every organization and either app type: Microsoft's
+sign-in shows that someone belongs to an organization, not that they administer it. With no server
+admin listed, nobody can connect, and the API logs a warning at startup. Everyone else links their
+personal chat with a code; that button reads **Link DMs** where Teams has other rows and
+**Connect** where it has none.
 
 The organization answers as the first bot of whoever connected it, in the space they have open.
-The first one holds it: anyone else sees **Could not connect**, except a server admin, who takes it
-over. The earlier holder's connection then ends, and the organization's channels and group chats
-start again under the admin's bot. The connection lasts while its holder stays a member of that
-space and the bot stays active.
+The first one holds it. Another server admin who connects it takes it over: the earlier holder's
+connection then ends, and the organization's channels and group chats start again under the new
+holder's bot. A holder who leaves the space loses the connection. While its bot is archived, the
+organization's rooms get no answer; the holder can still move it to another bot or disconnect it.
 
-Being the Space's owner, and a server admin for the registration's own organization, is checked
-when someone connects, not afterwards. A holder who later stops being either keeps the
-connection and its menu until they disconnect or a server admin takes it over. While a holder
-has left the space or archived the bot, the organization's rooms get no answer and nobody else
-can connect it, except a server admin.
+Moving the connection to another bot and turning on **Answer unlinked DMs** take what connecting
+takes: a server admin who owns the space. A holder who could not connect the organization today
+keeps the connection as it is and can still turn unlinked DMs off or disconnect it: one who is no
+longer a server admin, or a space owner who connected another organization with a multi-tenant
+registration before that took a server admin.
 
 The menu on the organization's row holds the rest, for its holder:
 
 - **Change bot** moves the connection to another of the holder's bots in the same space. Its
   channels and group chats start again with that bot; the earlier conversations stay with the old
-  bot as history.
+  bot as history. When the holder signs in to the organization again, the connection keeps that
+  bot.
 - **Answer unlinked DMs** has the organization's bot answer the personal chats of people in the
   organization who linked no bot of their own. It is off until the holder turns it on. Someone who
   links their own bot is answered by it from then on. Those chats belong to the organization's
   bot, so everyone in its space can read them, and their runs use the bot owner's account. Each
-  message starts a run, and nothing limits how many one person sends.
+  person has one run at a time: what they send while it works waits, and the next run answers it
+  all together.
 - **Disconnect** ends the connection. The organization's channels and group chats are then no
   longer answered, not even by a reply that was still being written; personal chats that members
   linked keep working.
@@ -360,7 +362,7 @@ connects. A connected organization's rooms go to its own bot.
 #### Single-tenant or multi-tenant
 
 With `TEAMS_APP_TYPE` unset or `SingleTenant`, only the organization that owns the registration
-can sign in and connect, and only a server admin can connect it. Microsoft stopped creating
+can sign in and connect. Microsoft stopped creating
 multi-tenant Azure Bots after July 31, 2025, so a bot created since then is single-tenant, or a
 managed identity, which Rakazo does not support
 (see [Azure Bot app types](https://learn.microsoft.com/en-us/azure/bot-service/abs-quickstart)).
@@ -370,9 +372,8 @@ Microsoft Entra organization; personal Microsoft accounts cannot connect. It nee
 created as multi-tenant before that date, with an app registration whose supported account types
 are **Multiple Entra ID tenants**.
 
-The sign-in shows that someone belongs to an organization, not that they administer it. The first
-member of another organization who connects it from a Space they own holds it, and only a server
-admin can take it over.
+The sign-in shows that someone belongs to an organization, not that they administer it, so here
+too only a server admin connects one.
 
 Each other organization also has to install the app. Microsoft documents that a custom app's
 `webApplicationInfo.id` must be registered in the organization that uploads it
@@ -640,11 +641,12 @@ which in practice means **Manage Server**. Beside it, the button that links dire
 Discord names it.
 
 Holding a server works as for a [Teams organization](#connect-organizations): the first one to
-connect it holds it, anyone else sees **Could not connect**, and a server admin takes it over
-instead. Discord still decides who may add the bot, so the admin also needs that right in the
-server. The holder's menu has **Change bot**, as for Teams, and **Disconnect** (below). It has no
-**Answer unlinked DMs**, because a Discord direct message names no server. A takeover or a bot
-change leaves the bot in the server.
+connect it holds it, and a server admin who connects it takes it over. Anyone else is told that
+someone else already connected it. Discord still decides who may add the bot, so the admin also
+needs that right in the server. Connecting it again from the same space renews the holder's own
+connection. The holder's menu has **Change bot**, which takes an owner of the space, and
+**Disconnect** (below). It has no **Answer unlinked DMs**, because a Discord direct message names
+no server. A takeover or a bot change leaves the bot in the server.
 
 Only the person who started a connection can finish it, in the web app, and Rakazo takes the server
 from Discord's answer to the sign-in, never from the address the browser comes back with. Mobile
@@ -750,10 +752,10 @@ minutes, and opens none that would leave less than a tenth of the day's connecti
   have open, `DISCORD_CLIENT_SECRET` is not set on the API, or the API has not restarted since.
 - **Discord shows an error instead of its server picker**: the redirect is not registered exactly
   as above, or **Public Bot** is off and the person is not the application's owner.
-- **Could not connect after Discord's page**: the server is already connected, by someone else or
-  to another of the person's bots or spaces, and the person is not a server admin. Otherwise they
-  cancelled on Discord's page, stopped being the Space's owner meanwhile, or took more than 10
-  minutes after choosing **Add Discord server**.
+- **A refusal after Discord's page**: the page says why: someone else already connected the
+  server and the person is not a server admin, the person is no longer an owner of the space, or
+  more than 10 minutes passed after choosing **Add Discord server**. **Could not connect** means
+  the person cancelled on Discord's page.
 - **The API warns that anyone can add the bot to a server**: turn on **Requires OAuth2 Code Grant**
   as in [Connect servers](#connect-servers).
 - **One message got no answer during a deploy**: it was sent while no API instance held the

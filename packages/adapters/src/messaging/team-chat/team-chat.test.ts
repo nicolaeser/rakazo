@@ -250,7 +250,12 @@ function setup(
           message.threadId === input.threadId && message.clientNonce === input.clientNonce,
       );
       if (replay)
-        return { messageId: replay.id, runId: replay.runId, seq: replay.seq, taskId: null };
+        return {
+          messageId: replay.id,
+          runId: replay.runId,
+          seq: replay.seq,
+          taskId: replay.runId && `task-${replay.runId}`,
+        };
       if (input.createRun !== false && state.spaceDeleting)
         throw new SpaceDeletionInProgressError();
       const seq = sequence + 1;
@@ -260,6 +265,7 @@ function setup(
         const claimed = await input.claim(sendTransaction as unknown as Prisma.TransactionClient, {
           messageId: `message-${seq}`,
           runId,
+          busy: false,
         });
         if (!claimed) throw new SendClaimLostError();
       }
@@ -270,7 +276,7 @@ function setup(
         runId,
       });
       if (runId) runs.set(runId, { id: runId, status: "running" });
-      return { messageId: message.id, runId, seq: message.seq, taskId: null };
+      return { messageId: message.id, runId, seq: message.seq, taskId: runId && `task-${runId}` };
     },
   );
 
@@ -436,6 +442,7 @@ describe("TeamChat.startAgentRun", () => {
       send?.claim?.(chat.sendTransaction as unknown as Prisma.TransactionClient, {
         messageId: "message-other",
         runId: "run-other",
+        busy: false,
       }),
     ).resolves.toBe(false);
     expect(chat.row(message.id)?.runId).toBe(runId);

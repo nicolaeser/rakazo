@@ -78,10 +78,13 @@ export class SlackInstallProvider implements MessagingInstallProvider {
       error?: string;
     }>(response, MAX_OAUTH_RESPONSE_BYTES).catch(() => undefined);
     if (response.ok && result?.ok === false && SLACK_REFUSED_CODES.has(result.error ?? ""))
-      throw new MessagingInstallRefusedError("Slack workspace authorization failed");
+      throw MessagingInstallRefusedError.expired();
     // Org-wide installs need distinct lifecycle support.
     if (response.ok && result?.ok && result.is_enterprise_install)
-      throw new MessagingInstallRefusedError("Slack workspace authorization failed");
+      throw new MessagingInstallRefusedError(
+        "BAD_REQUEST",
+        "Connect a single workspace instead of the whole organization.",
+      );
     // Rotating tokens are an app setting this does not support, so they are a fault too.
     if (
       !response.ok ||

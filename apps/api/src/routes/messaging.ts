@@ -1,5 +1,4 @@
 import { ORPCError } from "@orpc/server";
-import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
 import { ClientError, displayName, LEGACY_INSTALL_PROVIDER } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import {
@@ -44,13 +43,7 @@ export function messagingRoutes(ctx: RouterContext) {
         }),
         complete: authed.messaging.installations.complete.handler(async ({ context, input }) => {
           if (!deps.messagingInstallations) throw new ORPCError("BAD_REQUEST");
-          try {
-            await deps.messagingInstallations.complete(context.actor, input.state, input.code);
-          } catch (error) {
-            if (error instanceof MessagingInstallRefusedError)
-              throw new ClientError("BAD_REQUEST", "Bad Request");
-            throw error;
-          }
+          await deps.messagingInstallations.complete(context.actor, input.state, input.code);
           return { ok: true as const };
         }),
         remove: authed.messaging.installations.remove.handler(async ({ context, input }) => {

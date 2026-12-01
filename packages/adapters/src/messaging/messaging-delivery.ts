@@ -44,6 +44,7 @@ import {
   SpaceDeletionInProgressError,
   storedMessageBlocks,
   THREAD_LOCK_TRANSACTION_OPTIONS,
+  teamChatBatchMessageIds,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { z } from "zod";
@@ -393,7 +394,12 @@ export class MessagingDelivery {
           });
           if (lane) lanes.push(lane);
         }
-      } else if (run.trigger === "messaging") {
+      } else if (
+        run.trigger === "messaging" &&
+        // A team-chat run whose message a later run took over stays in the app: the chats below
+        // are the owner's own.
+        !run.thread.externalConversation
+      ) {
         const source = run.sourceMessage ? readMessageBlocks(run.sourceMessage) : undefined;
         const channelBlock = source?.blocks.find(
           (block): block is Extract<MessageBlock, { kind: "channel_message" }> =>
@@ -1230,7 +1236,8 @@ export class MessagingDelivery {
   /**
    * A team-chat run's answer, in the thread its message came from: the reply, silence when an
    * ambient run chose none, or a short failure notice. Taking the message from running to
-   * delivered and recording the reply commit together, so it is recorded once.
+   * delivered and recording the reply commit together, so it is recorded once. The messages
+   * that waited for this run settle with it.
    */
   private async recordTeamChatReply(run: {
     id: string;
@@ -1240,8 +1247,10 @@ export class MessagingDelivery {
     bot: { name: string };
     externalMessage: {
       id: string;
+      externalConversationId: string;
       kind: string;
       replyThreadId: string | null;
+      batchContext: string | null;
       externalConversation: TeamRoom;
     };
   }): Promise<OutboundLane | undefined> {
@@ -1277,7 +1286,18 @@ export class MessagingDelivery {
         where: { id: message.id, status: "running" },
         data: { status: "delivered" },
       });
-      if (claimed.count !== 1 || !body) return false;
+      if (claimed.count !== 1) return false;
+      const waited = teamChatBatchMessageIds(message.batchContext) ?? [];
+      if (waited.length > 0)
+        await tx.externalMessage.updateMany({
+          where: {
+            id: { in: waited },
+            externalConversationId: message.externalConversationId,
+            status: "waiting",
+          },
+          data: { status: "delivered" },
+        });
+      if (!body) return false;
       await this.recordIn(tx, lane, [
         {
           idempotencyKey:

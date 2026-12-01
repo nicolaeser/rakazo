@@ -16,6 +16,7 @@ import {
   createMessagingLinkGuard,
   isRetryableError,
   LEGACY_INSTALL_PROVIDER,
+  messagingBotChoices,
   messagingChatApps,
   messagingRequests,
 } from "@rakazo/core";
@@ -340,6 +341,7 @@ export function MessagingSettingsPanel() {
   });
   // A bot answers one chat app at a time.
   const linkedBots = new Set(identities.map((identity) => identity.botId));
+  const choices = messagingBotChoices(bots);
   const identitiesOf = (provider: string) =>
     identities.filter((identity) => identity.provider === provider);
   const { invites, connectionRequests } = messagingRequests({ status, channels, connections });
@@ -399,12 +401,12 @@ export function MessagingSettingsPanel() {
   };
 
   /**
-   * Issues a code for `provider`. With a choice of bots it asks which first, showing the
-   * ones already linked elsewhere as unavailable.
+   * Issues a code for `provider` to one of the person's own bots. With a choice it asks which
+   * first, showing the ones already linked elsewhere as unavailable.
    */
   function linkAction(row: string, provider: string, label: ReactNode, ariaLabel?: string) {
-    const only = bots.length === 1 && !linkedBots.has(bots[0]!.id) ? bots[0] : undefined;
-    if (only || bots.length === 0) {
+    const only = choices.length === 1 && !linkedBots.has(choices[0]!.id) ? choices[0] : undefined;
+    if (only || choices.length === 0) {
       return (
         <Button
           size="sm"
@@ -437,13 +439,13 @@ export function MessagingSettingsPanel() {
     );
   }
 
-  /** One item per bot, the current one checked and those `unavailable` disabled. */
+  /** One item per bot of their own, the current one checked and those `unavailable` disabled. */
   const botItems = (
     choose: (botId: string) => void,
     unavailable: ReadonlySet<string>,
     currentBotId?: string,
   ) =>
-    bots.map((bot) => (
+    choices.map((bot) => (
       <DropdownMenuItem
         key={bot.id}
         disabled={unavailable.has(bot.id)}
@@ -537,7 +539,7 @@ export function MessagingSettingsPanel() {
       }
       control={rowMenu(
         identity.provider,
-        movable && bots.length > 1
+        movable && choices.length > 1
           ? [
               changeBotMenu(
                 botItems(

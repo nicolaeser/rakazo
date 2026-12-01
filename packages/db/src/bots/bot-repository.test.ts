@@ -466,6 +466,25 @@ describe("createRepos.listBots", () => {
     ]);
   });
 
+  it("says which of the Space's bots are the viewer's own", async () => {
+    const teammates = {
+      ...baseBot,
+      id: "bot-2",
+      userId: "user-2",
+      thread: { ...baseBot.thread, id: "thread-2" },
+    };
+    const prisma = {
+      bot: { findMany: vi.fn(async () => [baseBot, teammates]) },
+      run: { findMany: vi.fn(async () => []) },
+      $queryRaw: vi.fn(async () => []),
+    };
+    const bots = await createRepos(prisma as unknown as PrismaClient).listBots(actor);
+    expect(bots.map(({ id, mine }) => ({ id, mine }))).toEqual([
+      { id: "bot-1", mine: true },
+      { id: "bot-2", mine: false },
+    ]);
+  });
+
   it("keeps the bot's own updatedAt for a chat with no messages", async () => {
     await expect(reposFor(null).listBots(actor)).resolves.toEqual([
       expect.objectContaining({ updatedAt: "2026-08-19T00:00:00.000Z" }),

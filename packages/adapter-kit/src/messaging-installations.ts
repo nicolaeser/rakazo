@@ -1,3 +1,4 @@
+import { ClientError } from "@rakazo/core";
 import type { MessagingSurface } from "./interfaces.js";
 import type { MessagingPlatformDescriptor } from "./types.js";
 
@@ -20,13 +21,19 @@ export interface MessagingInstallationStore {
 }
 
 /**
- * The person cannot finish this workspace install as asked: the link is wrong, expired or already
- * used, or the workspace belongs elsewhere. Any other failure to finish one is a fault.
+ * The person cannot finish this workspace connection as asked, and its message tells them why in
+ * words they can act on: the sign-in expired or was used, they may not connect the workspace, or
+ * someone else holds it. Any other failure to finish one is a fault.
  */
-export class MessagingInstallRefusedError extends Error {
-  constructor(message: string) {
-    super(message);
+export class MessagingInstallRefusedError extends ClientError {
+  constructor(kind: "BAD_REQUEST" | "FORBIDDEN" | "CONFLICT", message: string) {
+    super(kind, message);
     this.name = "MessagingInstallRefusedError";
+  }
+
+  /** The sign-in cannot finish any more: it expired, was used, or someone else started it. */
+  static expired(): MessagingInstallRefusedError {
+    return new MessagingInstallRefusedError("BAD_REQUEST", "This sign-in expired. Start it again.");
   }
 }
 
@@ -37,10 +44,11 @@ export class MessagingInstallRefusedError extends Error {
 export interface MessagingWorkspaceAuthorizer {
   provider: string;
   /**
-   * Its sign-in only ever returns the registration's own workspace, so who may connect anything
-   * here is known before anyone signs in.
+   * Its sign-in shows only that the person belongs to the workspace, not that they administer it.
+   * Where the deployment's one registration serves every workspace, only a server admin then
+   * connects one.
    */
-  homeWorkspaceOnly?: boolean;
+  signInProvesMembershipOnly?: boolean;
   authorizeUrl(state: string): string;
   /**
    * `ownerId` is the workspace user who authorized the connection, when the platform names them

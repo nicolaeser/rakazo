@@ -1,8 +1,16 @@
 import { Trans } from "@lingui/react/macro";
+import { ORPCError } from "@orpc/client";
 import { Button } from "@rakazo/ui-web";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageLoading } from "../../components/PageLoading";
+import { errorText } from "../../lib/query/user-error";
+
+/** The server's own reason for refusing the connection, such as an expired sign-in. */
+function refusal(error: unknown): string | undefined {
+  if (!(error instanceof ORPCError) || error.status < 400 || error.status >= 500) return undefined;
+  return errorText(error, "") || undefined;
+}
 
 /**
  * Where a provider sends the browser back after the signed-in user approved a connection:
@@ -17,7 +25,7 @@ export function ConnectionCallbackPage({
 }) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<{ reason?: string | undefined }>();
   const handled = useRef(false);
   const settingsPath = `/app?settings=${settings}`;
   useEffect(() => {
@@ -26,20 +34,20 @@ export function ConnectionCallbackPage({
     const state = params.get("state");
     const code = params.get("code");
     if (!state || !code) {
-      setFailed(true);
+      setFailure({});
       return;
     }
     complete({ state, code }).then(
       () => navigate(settingsPath, { replace: true }),
-      () => setFailed(true),
+      (error: unknown) => setFailure({ reason: refusal(error) }),
     );
   }, [complete, navigate, params, settingsPath]);
-  if (!failed) return <PageLoading />;
+  if (!failure) return <PageLoading />;
   return (
     <div className="grid min-h-screen place-items-center bg-background p-6 text-center">
-      <div>
-        <div className="text-heading3 text-foreground">
-          <Trans>Could not connect</Trans>
+      <div className="max-w-md">
+        <div className="text-balance text-heading3 text-foreground">
+          {failure.reason ?? <Trans>Could not connect</Trans>}
         </div>
         <Button type="button" className="mt-5" onClick={() => navigate(settingsPath)}>
           <Trans>Return to Rakazo</Trans>

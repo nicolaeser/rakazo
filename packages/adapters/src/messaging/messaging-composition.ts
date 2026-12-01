@@ -132,9 +132,9 @@ export function installedMessaging(
     const platform =
       authorizer && fallback?.platforms().find(({ provider }) => provider === authorizer.provider);
     if (!authorizer || !platform) continue;
-    if (authorizer.homeWorkspaceOnly && serverAdmins && !serverAdmins.named)
+    if (authorizer.signInProvesMembershipOnly && serverAdmins && !serverAdmins.named)
       getLogger().warn(
-        "No server admin is named, so nobody can connect the registration's own organization",
+        "No server admin is named, so nobody can connect a workspace of this chat app",
         { provider: authorizer.provider },
       );
     const served = {
@@ -144,7 +144,6 @@ export function installedMessaging(
     providers.push({
       installations: new MessagingInstallations(prisma, secrets, authorizer, cleanupJobs, {
         ...served,
-        homeWorkspaceId: platform.homeWorkspaceId,
         isServerAdmin: serverAdmins?.includes,
       }),
       ...served,

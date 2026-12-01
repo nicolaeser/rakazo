@@ -80,7 +80,7 @@ it("refuses a code Discord no longer accepts, or issued to another application, 
   const failure = new DiscordWorkspaceAuthorizer(config, fetcher).exchange("fake-code");
 
   await expect(failure).rejects.toBeInstanceOf(MessagingInstallRefusedError);
-  await expect(failure).rejects.toThrow(/^Discord sign-in failed$/);
+  await expect(failure).rejects.toThrow(/^This sign-in expired. Start it again.$/);
 });
 
 it.each([
