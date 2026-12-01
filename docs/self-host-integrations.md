@@ -575,7 +575,7 @@ Set these on the API and worker:
 
 | Setting                  | Value                                                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `DISCORD_APPLICATION_ID` | The **Application ID** on the application's **General Information** page                                    |
+| `DISCORD_APPLICATION_ID` | The **Application ID** on the application's **General Information** page                                     |
 | `DISCORD_BOT_TOKEN`      | The token from **Reset Token** on the **Bot** page                                                           |
 | `DISCORD_CLIENT_SECRET`  | Optional: lets people [connect servers](#connect-servers); startup then fails without `API_URL` or the above |
 
