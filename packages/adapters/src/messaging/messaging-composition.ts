@@ -1,6 +1,11 @@
-import type { MessagingSurface, SecretStore } from "@rakazo/adapter-kit";
+import type {
+  MessagingSurface,
+  MessagingWorkspaceAuthorizer,
+  SecretStore,
+} from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import { DiscordWorkspaceAuthorizer } from "../providers/messaging/discord/discord-workspace-authorizer.js";
 import { SlackInstallProvider } from "../providers/messaging/slack/slack-install-provider.js";
 import { TeamsWorkspaceAuthorizer } from "../providers/messaging/teams/teams-workspace-authorizer.js";
 import type { SecretCleanupDeps } from "../secrets/secret-cleanup.js";
@@ -21,6 +26,9 @@ export type WorkspaceMessagingConfig = Pick<
   | "teamsAppTenantId"
   | "teamsAppType"
   | "teamsWorkspaceInstall"
+  | "discordBotToken"
+  | "discordApplicationId"
+  | "discordClientSecret"
 > & { slackClientId?: string | undefined; slackClientSecret?: string | undefined };
 
 /**
@@ -72,6 +80,21 @@ function teamsConnections(config: WorkspaceMessagingConfig): TeamsWorkspaceAutho
   });
 }
 
+/** The client secret is what turns server connections on, as the bot's own settings mount it. */
+function discordConnections(
+  config: WorkspaceMessagingConfig,
+): DiscordWorkspaceAuthorizer | undefined {
+  if (!config.discordClientSecret) return undefined;
+  if (!config.discordBotToken || !config.discordApplicationId || !config.apiUrl)
+    throw new Error("Discord server connections require bot token, application ID and API_URL");
+  return new DiscordWorkspaceAuthorizer({
+    applicationId: config.discordApplicationId,
+    clientSecret: config.discordClientSecret,
+    botToken: config.discordBotToken,
+    redirectUri: callbackUrl("discord", config.apiUrl),
+  });
+}
+
 /** The deployment's server admins, given by the process where people connect workspaces. */
 export type ServerAdmins = {
   /** Whether the operator named any. */
@@ -94,6 +117,7 @@ export function installedMessaging(
 ): { messaging: MessagingSurface | undefined; installations: MessagingWorkspaces | undefined } {
   const slack = slackInstalls(config);
   const teams = teamsConnections(config);
+  const discord = discordConnections(config);
   const providers: MessagingWorkspaceProvider[] = [];
   let messaging = fallback;
   if (slack) {
@@ -101,22 +125,24 @@ export function installedMessaging(
     messaging = new InstalledMessagingSurface(installations, slack, fallback);
     providers.push({ installations, sharedCredential: false, directWorkspaces: false });
   }
-  // One registration serves every organization, on the deployment's own surface: without that
-  // surface a connection would answer nothing, so none is offered.
-  const teamsPlatform =
-    teams && fallback?.platforms().find((platform) => platform.provider === teams.provider);
-  if (teams && teamsPlatform) {
-    if (teams.signInProvesMembershipOnly && serverAdmins && !serverAdmins.named)
+  // One registration serves every workspace of these, on the deployment's own surface: without
+  // that surface a connection would answer nothing, so none is offered.
+  const shared: Array<MessagingWorkspaceAuthorizer | undefined> = [teams, discord];
+  for (const authorizer of shared) {
+    const platform =
+      authorizer && fallback?.platforms().find(({ provider }) => provider === authorizer.provider);
+    if (!authorizer || !platform) continue;
+    if (authorizer.signInProvesMembershipOnly && serverAdmins && !serverAdmins.named)
       getLogger().warn(
         "No server admin is named, so nobody can connect a workspace of this chat app",
-        { provider: teams.provider },
+        { provider: authorizer.provider },
       );
     const served = {
       sharedCredential: true,
-      directWorkspaces: Boolean(teamsPlatform.capabilities.directWorkspaces),
+      directWorkspaces: Boolean(platform.capabilities.directWorkspaces),
     };
     providers.push({
-      installations: new MessagingInstallations(prisma, secrets, teams, cleanupJobs, {
+      installations: new MessagingInstallations(prisma, secrets, authorizer, cleanupJobs, {
         ...served,
         isServerAdmin: serverAdmins?.includes,
       }),

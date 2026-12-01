@@ -266,9 +266,14 @@ export default function MessagingSettings() {
   };
   const addWorkspaceLabel = (provider: string) => {
     const app = messagingProviderName(provider);
-    return chatAppWorkspaceKind(provider) === "organization"
-      ? t`Add ${app} organization`
-      : t`Add workspace`;
+    switch (chatAppWorkspaceKind(provider)) {
+      case "organization":
+        return t`Add ${app} organization`;
+      case "server":
+        return t`Add ${app} server`;
+      case "workspace":
+        return t`Add workspace`;
+    }
   };
   /**
    * Issues a code for `provider` to one of the person's own bots. With a choice it asks which

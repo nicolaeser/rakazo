@@ -6,10 +6,10 @@ import type {
   ChatInstance,
   EmojiValue,
   FormattedContent,
-  Logger,
   WebhookOptions,
 } from "chat";
 import { stringifyMarkdown } from "chat";
+import { quietChatLogger } from "../../../messaging/quiet-chat-logger.js";
 
 export interface PhotonAdapterConfig {
   projectId: string;
@@ -44,18 +44,8 @@ export const PHOTON_LISTEN_WINDOW_MS = 60_000;
  */
 export const PHOTON_STREAM_RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
 
-// The adapter logs every stream re-arm at info; keep only its warnings and errors.
-const photonLogger: Logger = {
-  child: () => photonLogger,
-  debug: () => undefined,
-  info: () => undefined,
-  warn: (message, bindings) => getLogger().warn(`photon: ${message}`, logBindings(bindings)),
-  error: (message, bindings) => getLogger().error(`photon: ${message}`, logBindings(bindings)),
-};
-
-function logBindings(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
-}
+// The adapter logs every stream re-arm at info.
+const photonLogger = quietChatLogger("photon");
 
 export function encodePhotonThreadId({ chatGuid, phone }: PhotonThreadId): string {
   return phone ? `${THREAD_PREFIX}${chatGuid}${LINE_SEP}${phone}` : `${THREAD_PREFIX}${chatGuid}`;

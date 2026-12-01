@@ -751,6 +751,18 @@ export interface VoiceProvider {
   ): Promise<{ text: string; usage?: VoiceUsage; providerRequestId?: string }>;
 }
 
+/** A connection held open to receive messages, for a platform that pushes nothing over HTTP. */
+export interface MessagingInboundConnection {
+  /** Names the connection across the deployment's processes: one holder per key. */
+  key: string;
+  /**
+   * Opens the connection and feeds the inbound sink until `signal` aborts, then closes it and
+   * resolves. Rejects when the connection ends any other way. The error may say how long to wait
+   * before opening it again, as `MessagingInboundConnectionError` does.
+   */
+  run(signal: AbortSignal): Promise<void>;
+}
+
 /**
  * Deployment-wide external chat surface: one bot presence across messaging
  * platforms (iMessage/SMS, Slack, WhatsApp, …). Conversations are addressed
@@ -792,6 +804,11 @@ export interface MessagingSurface {
     options: { before: string; limit: number },
     context: AdapterContext,
   ): Promise<MessagingInboundMessage[]>;
+  /**
+   * The connections this surface receives over instead of webhooks. Every process that opens one
+   * receives every message, so the deployment holds each in exactly one process at a time.
+   */
+  inboundConnections?(): MessagingInboundConnection[];
   /**
    * Start eagerly. Adapters that pull updates themselves (Telegram polling when no public
    * webhook URL is reachable) otherwise never start until a webhook or send touches them.

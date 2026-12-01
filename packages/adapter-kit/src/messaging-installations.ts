@@ -61,6 +61,13 @@ export interface MessagingWorkspaceAuthorizer {
     credential: string;
     ownerId?: string;
   }>;
+  /**
+   * Ends the platform's own side of a connection that was just removed, on a platform where it
+   * would otherwise go on: a bot that stays in a workspace whose rooms nothing answers any more.
+   * Called once the removal has committed. A side that is already gone counts as ended, and
+   * `signal` ends the wait.
+   */
+  disconnect?(workspaceId: string, signal: AbortSignal): Promise<void>;
 }
 
 /** A platform each workspace installs with a credential of its own, served on its own surface. */

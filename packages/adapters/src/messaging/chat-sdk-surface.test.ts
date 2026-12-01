@@ -3,6 +3,7 @@ import { createSlackAdapter } from "@chat-adapter/slack";
 import { createMockAdapter, createTestMessage } from "@chat-adapter/tests";
 import type { AdapterContext, MessagingInboundEvent } from "@rakazo/adapter-kit";
 import { MAX_RETRY_AFTER_MS } from "@rakazo/core";
+import { deferred } from "@rakazo/core/test-async";
 import type { Adapter, ChatInstance } from "chat";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -600,7 +601,7 @@ describe("ChatSdkMessagingSurface inbound", () => {
       "mock",
       webhookRequest({ threadId, id: "m-sub-2", text: "second" }),
     );
-    expect(events.map((event) => event.handle)).toEqual(["m-sub-1", "m-sub-2"]);
+    expect(events).toMatchObject([{ handle: "m-sub-1" }, { handle: "m-sub-2" }]);
   });
 
   it("delivers overlapping messages on one conversation instead of dropping them", async () => {
@@ -608,7 +609,7 @@ describe("ChatSdkMessagingSurface inbound", () => {
     const surface = new ChatSdkMessagingSurface([platform]);
     const delivered: string[] = [];
     surface.onInbound(async (event) => {
-      delivered.push(event.handle);
+      if (event.type === "message") delivered.push(event.handle);
       // The real sink writes to the database and enqueues a run, so the
       // second webhook lands while the first is still in flight.
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -739,6 +740,111 @@ describe("ChatSdkMessagingSurface webhook plumbing", () => {
     );
     expect(response?.status).toBe(401);
     expect(rejected.events).toHaveLength(0);
+  });
+});
+
+describe("ChatSdkMessagingSurface held inbound connection", () => {
+  /** A platform that receives over its own connection: `listen` hands out `deliver` and stays open. */
+  function listening(adapterOverrides: Partial<Adapter> = {}, alongside: MessagingPlatform[] = []) {
+    const open = deferred<(request: Request) => Promise<Response>>();
+    const listen: MessagingPlatform["listen"] = async (deliver, signal) => {
+      open.resolve(deliver);
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+    };
+    const { platform, adapter } = createPlatform({ listen }, adapterOverrides);
+    const surface = new ChatSdkMessagingSurface([platform, ...alongside]);
+    const stop = new AbortController();
+    const [connection] = surface.inboundConnections();
+    const closed = connection!.run(stop.signal);
+    // A run that fails before it listens fails the test at once instead of leaving it waiting.
+    const deliver = Promise.race([open.promise, closed.then(() => open.promise)]);
+    return { surface, adapter, connection: connection!, deliver, stop, closed };
+  }
+
+  it("feeds an event the connection received to the inbound sink until it is told to close", async () => {
+    const { surface, connection, deliver, stop, closed } = listening();
+    const events: MessagingInboundEvent[] = [];
+    surface.onInbound(async (event) => {
+      events.push(event);
+    });
+
+    const response = await (await deliver)(
+      webhookRequest({ threadId: "mock:Duser:1", id: "m-socket", text: "hello" }),
+    );
+
+    expect(connection.key).toBe("mock");
+    expect(response.status).toBe(200);
+    expect(events).toMatchObject([{ type: "message", handle: "m-socket", content: "hello" }]);
+    stop.abort();
+    await expect(closed).resolves.toBeUndefined();
+  });
+
+  it("listens and feeds the sink while another platform cannot start", async () => {
+    const { platform: broken } = createPlatform(
+      { provider: "other" },
+      {
+        initialize: vi.fn(async () => {
+          throw new Error("token revoked");
+        }),
+      },
+    );
+    const { surface, deliver, stop, closed } = listening({}, [broken]);
+    const events: MessagingInboundEvent[] = [];
+    surface.onInbound(async (event) => {
+      events.push(event);
+    });
+
+    const response = await (await deliver)(
+      webhookRequest({ threadId: "mock:Duser:1", id: "m-alone", text: "hello" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(events).toMatchObject([{ type: "message", handle: "m-alone" }]);
+    stop.abort();
+    await expect(closed).resolves.toBeUndefined();
+  });
+
+  it("answers 5xx for an event the sink failed on and processes it when it is handed over again", async () => {
+    const { surface, deliver, stop } = listening();
+    const processed: string[] = [];
+    let failNext = true;
+    surface.onInbound(async (event) => {
+      if (failNext) {
+        failNext = false;
+        throw new Error("provision failed");
+      }
+      if (event.type === "message") processed.push(event.handle);
+    });
+    const event = { threadId: "mock:Duser:1", id: "m-again", text: "hello" };
+
+    expect((await (await deliver)(webhookRequest(event))).status).toBe(500);
+    expect((await (await deliver)(webhookRequest(event))).status).toBe(200);
+
+    expect(processed).toEqual(["m-again"]);
+    stop.abort();
+  });
+
+  it("answers 5xx instead of rejecting when the adapter cannot read an event", async () => {
+    const { deliver, stop } = listening({
+      handleWebhook: vi.fn(async () => {
+        throw new Error("unreadable event");
+      }),
+    });
+
+    expect((await (await deliver)(webhookRequest({}))).status).toBe(500);
+    stop.abort();
+  });
+
+  it("keeps the public webhook route closed for a platform that listens", async () => {
+    const { surface, adapter, stop } = listening();
+
+    expect(surface.handleWebhook("mock", webhookRequest({}))).toBeNull();
+    expect(adapter.handleWebhook).not.toHaveBeenCalled();
+    stop.abort();
+  });
+
+  it("holds no connection for a platform that takes webhooks", () => {
+    expect(createSurface().surface.inboundConnections()).toEqual([]);
   });
 });
 

@@ -880,6 +880,18 @@ describe("TeamChatBridge receipts", () => {
     );
   });
 
+  it("acknowledges no mention an automated sender posted", async () => {
+    const acknowledge = vi.fn<Acknowledge>();
+    const chat = setup({ acknowledge });
+
+    await chat.bridge.receive(inbound({ kind: "mention", senderIsBot: true }));
+
+    expect(acknowledge).not.toHaveBeenCalled();
+    expect(chat.sendUserMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ linkMessageToRun: true }),
+    );
+  });
+
   it("reports a message handled once nobody will answer it or its reply has been sent", async () => {
     const acknowledge = vi.fn<Acknowledge>();
     const chat = setup({ acknowledge });

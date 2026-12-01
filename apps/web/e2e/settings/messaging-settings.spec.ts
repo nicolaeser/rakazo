@@ -457,6 +457,120 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   await expect.poll(() => directMessages).toEqual([{ id: "install-teams-2", enabled: true }]);
 });
 
+test("Discord links DMs with a code and adds servers through its own page", async ({
+  page,
+}, testInfo) => {
+  const fixture = (json: unknown) => ({
+    contentType: "application/json",
+    body: JSON.stringify({ json }),
+  });
+  let connected = false;
+  // The person's own bot, which the server answers as once it is connected.
+  let ownBotId = "";
+  await page.route("**/rpc/messaging/status", (route) =>
+    route.fulfill(
+      fixture({
+        enabled: true,
+        providers: ["discord"],
+        identities: connected
+          ? [
+              {
+                id: "mi-discord",
+                provider: "discord",
+                address: "alex",
+                botId: ownBotId,
+                botName: "Chief",
+              },
+            ]
+          : [],
+        openSignup: false,
+      }),
+    ),
+  );
+  await page.route("**/rpc/messaging/installations/list", (route) =>
+    route.fulfill(
+      fixture({
+        available: false,
+        providers: [
+          { provider: "discord", directMessages: "personal", personalLinkAvailable: true },
+        ],
+        installations: connected
+          ? [
+              {
+                id: "install-discord",
+                provider: "discord",
+                workspaceName: "Example server",
+                botId: ownBotId,
+                botName: "Chief",
+                botChangeable: true,
+              },
+            ]
+          : [],
+      }),
+    ),
+  );
+  await page.route("**/rpc/messaging/channels/list", (route) => route.fulfill(fixture([])));
+  await page.route("**/rpc/messaging/connections/list", (route) => route.fulfill(fixture([])));
+  await page
+    .context()
+    .route("**/discord-test-authorize", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<h1>Discord authorization</h1>" }),
+    );
+  const started: unknown[] = [];
+  await page.route("**/rpc/messaging/installations/start", (route) => {
+    started.push(route.request().postDataJSON()?.json?.provider);
+    return route.fulfill(fixture({ url: new URL("/discord-test-authorize", page.url()).href }));
+  });
+  const stamp = Date.now();
+  const name = `Discord setup ${stamp}`;
+  await signup(page, `discord-setup-${stamp}@rakazo.test`, "password12", name);
+  await completeOnboarding(page);
+  // Routed after onboarding, which reads the list too. A second bot gives the server's menu a bot
+  // to change to.
+  await page.route("**/rpc/bots/list", async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    ownBotId = payload.json[0].id;
+    payload.json.push({ ...payload.json[0], id: "bot-lead", name: "Lead" });
+    await route.fulfill({
+      response,
+      contentType: "application/json",
+      body: JSON.stringify(payload),
+    });
+  });
+  await page.getByRole("button", { name: new RegExp(name) }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("settings-nav-messaging").click();
+  const settings = page.getByTestId("messaging-settings");
+  const addServer = settings.getByRole("button", { name: "Add Discord server", exact: true });
+  await expect(settings.getByRole("button", { name: "Link DMs", exact: true })).toBeEnabled();
+  await expect(addServer).toBeVisible();
+  await captureScreenshot(page, testInfo, "messaging-discord");
+  const popupPromise = page.waitForEvent("popup");
+  await addServer.click();
+  const popup = await popupPromise;
+  await expect(popup.getByRole("heading", { name: "Discord authorization" })).toBeVisible();
+  expect(started).toEqual(["discord"]);
+  await popup.close();
+
+  // Back from Discord with a server connected and DMs linked by code.
+  await expect.poll(() => ownBotId).not.toBe("");
+  connected = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(settings.getByText("Example server, Chief")).toBeVisible();
+  await expect(settings.getByText("alex, Chief")).toBeVisible();
+  await expect(addServer).toBeVisible();
+  await captureScreenshot(page, testInfo, "messaging-discord-server");
+
+  // The holder's menu moves the server to another bot; a Discord DM names no server to answer for.
+  await settings.getByRole("button", { name: "Options for Discord" }).first().click();
+  await page.getByRole("menuitem", { name: "Change bot", exact: true }).hover();
+  await expect(page.getByRole("menuitem", { name: "Lead", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Disconnect", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Answer unlinked DMs" })).toHaveCount(0);
+  await captureScreenshot(page, testInfo, "messaging-discord-server-menu");
+});
+
 test("a workspace sign-in the server refuses says why", async ({ page }, testInfo) => {
   const reason = "Only a server admin can connect this organization.";
   await page.route("**/rpc/messaging/installations/complete", (route) =>

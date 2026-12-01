@@ -412,6 +412,23 @@ it("keeps Teams' code link and adds an organization through Teams' own sign-in",
   expect(rpc).toHaveBeenCalledWith("messaging/link/start", { botId: "bot-1" }, expect.anything());
 });
 
+it("names a Discord connection a server", async () => {
+  responses["messaging/status"] = { enabled: true, providers: ["discord"], identities: [] };
+  responses["messaging/installations/list"] = {
+    available: false,
+    providers: [{ provider: "discord", directMessages: "personal", personalLinkAvailable: true }],
+    installations: [],
+  };
+  responses["messaging/installations/start"] = { url: "https://sign-in.example.test/authorize" };
+  await act(async () => root.render(<MessagingSettings />));
+  await press("Add Discord server", "Add Discord server");
+  expect(rpc).toHaveBeenCalledWith(
+    "messaging/installations/start",
+    { provider: "discord" },
+    expect.anything(),
+  );
+});
+
 it("lists each connected organization with its bot, and disconnects one", async () => {
   responses["messaging/status"] = { enabled: true, providers: ["teams"], identities: [] };
   responses["messaging/installations/list"] = {

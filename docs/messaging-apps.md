@@ -1,7 +1,7 @@
 # Chat apps
 
-Message your bots from Microsoft Teams, Slack, Telegram, WhatsApp, iMessage, SMS, or Feishu/Lark.
-Replies return to the same chat app.
+Message your bots from Microsoft Teams, Slack, Discord, Telegram, WhatsApp, iMessage, SMS, or
+Feishu/Lark. Replies return to the same chat app.
 
 **Settings → Messaging** shows the chat apps configured on your server. Self-hosted operators
 set them up using the [messaging setup guide](./self-host-integrations.md#messaging-apps).
@@ -10,6 +10,7 @@ set them up using the [messaging setup guide](./self-host-integrations.md#messag
 | ---------------- | ---------------------- | ----------------------------------------------- |
 | Microsoft Teams  | Yes                    | Organization channels and group chats           |
 | Slack            | Yes, after linking DMs | Workspace channels                              |
+| Discord          | Yes                    | Connected server channels                       |
 | Telegram         | Yes                    | Personal group linking; not broadcast channels  |
 | iMessage and SMS | Yes                    | iMessage only, when supported by the connection |
 | WhatsApp         | Yes                    | Not supported                                   |
@@ -110,6 +111,44 @@ apps, the way it answers a group chat.
 
 A [routine](./routines.md) can also start from a **Slack message**.
 
+## Discord
+
+Your operator sets up one Discord bot for everyone.
+
+To message your bot directly, open a direct message with the Discord bot from a server it is in:
+Discord delivers direct messages between you and a bot only while you share a server. In
+**Settings → Messaging**, choose **Link DMs** next to Discord; where you cannot connect servers, the
+button reads **Connect**. With more than one bot, pick the bot it should talk to. Send the code to
+the Discord bot in that direct message within 10 minutes. Until you link it, the direct message
+does not answer ordinary messages. Each person links their own Rakazo account and bot.
+
+To use a bot in a server's channels, the server has to be connected. Only an owner of the Space you
+have open sees **Add Discord server** in **Settings → Messaging**. Choose it, then pick the server
+on Discord's page and confirm. Discord offers the servers where you may add a bot, which in
+practice takes the **Manage Server** permission. The connection finishes in the Rakazo web app, so
+on mobile, sign in to Rakazo in the browser it opens if asked, then return to the app. The server
+is then listed with the bot that answers its channels: your first bot in the Space you had open.
+Mention the bot in a channel to get an answer. It answers in the channel, or in the thread your
+message was in. Channels of a server nobody connected get no answer, even when the bot is in that
+server.
+
+Who holds a server, a server admin taking it over, and **Change bot** in the menu on its row work as
+for a [Teams organization](#microsoft-teams); neither a takeover nor a bot change takes the bot out
+of the server. To take a server over, a server admin also needs Discord to let them add the bot
+there. **Disconnect** gives the server up, and the bot then leaves it; to use it there again,
+connect the server again. Direct messages people linked stay linked, and reach the bot while they
+share another server with it. Discord has no **Answer unlinked DMs**, because its direct messages
+name no server.
+
+Teammates only need to mention the bot. To message a bot of their own, each links their own direct
+messages as above. The bot uses its memory and notes only for your own messages, once you have
+linked your direct messages; it answers everyone else the way it answers a group chat.
+
+The bot sends files up to 20 MB each; for a larger one it tells you it could not send it. Discord
+shows it typing for about ten seconds, in the channel, even when the answer takes longer.
+
+A [routine](./routines.md) can also start from a **Discord message**.
+
 ## Telegram
 
 Open the Telegram bot supplied by your server operator, start a chat, and send the link code.
@@ -149,9 +188,9 @@ the group. Turn privacy mode off so the bot hears the whole group: in BotFather 
 choose **Disable**, or make the bot a group admin. With privacy mode on it only sees messages that
 mention it. Telegram broadcast channels are not group chats; posts there never reach your bot.
 
-Slack rooms added through a workspace and the Teams channels and group chats of a connected
-organization are team conversations, the only ones with per-room settings. Open a conversation's
-**Settings** to decide how the bot behaves there:
+Slack rooms added through a workspace, the Teams channels and group chats of a connected
+organization, and the channels of a connected Discord server are team conversations, the only ones
+with per-room settings. Open a conversation's **Settings** to decide how the bot behaves there:
 
 - **Listening**: **Listen** to everything, or **Mentions only**. Either way, the bot answers when
   mentioned directly.
@@ -162,3 +201,8 @@ organization are team conversations, the only ones with per-room settings. Open 
 
 In Teams, **Listen** needs an app that may read every message, which a team or chat owner approves
 when adding it; otherwise the bot only sees mentions. Teams does not pass other bots' posts to it.
+
+In Discord, the bot sees only the channels its permissions let it view, and answers only where it
+may send messages. Mentioning the role Discord created with the bot's name counts as mentioning the
+bot. Posts from other bots and from webhooks are automated senders. A reply notifies the people it
+mentions, never a role or everyone.

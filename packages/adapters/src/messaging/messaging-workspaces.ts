@@ -88,6 +88,17 @@ export class MessagingWorkspaces {
     for (const { installations } of this.providers) await installations.removeForBot(bot);
   }
 
+  /**
+   * The platform removed the deployment's own bot from a workspace, so nothing there reaches it
+   * any more and the connection that had it answer the workspace's rooms ends. Anyone who adds
+   * the bot again connects the workspace anew. A workspace with a credential of its own is told
+   * apart by its own surface instead.
+   */
+  async removeWorkspace(provider: string, workspaceId: string): Promise<void> {
+    const served = this.find(provider);
+    if (served?.sharedCredential) await served.installations.removeWorkspace(provider, workspaceId);
+  }
+
   /** Moves a connection to another of its holder's bots; it comes back under a new id. */
   async setBot(actor: Actor, id: string, botId: string): Promise<MessagingInstallationSummary> {
     for (const { installations } of this.providers) {

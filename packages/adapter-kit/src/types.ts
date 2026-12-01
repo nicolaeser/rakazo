@@ -1382,7 +1382,8 @@ export interface MessagingCapabilities {
   /**
    * Group conversations exist only as team rooms: one reaches a connected workspace's bot or the
    * deployment's team-chat bot, and is never linked person by person. A room message that reaches
-   * neither is dropped.
+   * neither is dropped. The team-chat bot answers the rooms of the platform's `homeWorkspaceId`
+   * only, so on a platform that declares none every room needs a connection.
    */
   teamRoomsOnly?: boolean;
   /**
@@ -1423,6 +1424,8 @@ export interface MessagingPlatformDescriptor {
   /**
    * The registration's own workspace, on a platform whose one registration also receives the
    * rooms of other workspaces. The deployment's team-chat bot answers this workspace's rooms only.
+   * A platform with `teamRoomsOnly` that has no workspace of its own (anyone can add its bot to
+   * theirs) declares none, and the team-chat bot then answers none of its rooms.
    */
   homeWorkspaceId?: string;
 }
@@ -1553,7 +1556,36 @@ export interface MessagingOutboundStatus {
   status: string;
 }
 
-export type MessagingInboundEvent = MessagingInboundMessage | MessagingOutboundStatus;
+/**
+ * The platform removed the deployment's own bot from a workspace: someone there removed it, or
+ * the workspace is gone. Reported only by the platform's own authenticated connection.
+ */
+export interface MessagingWorkspaceRemoved {
+  type: "workspace_removed";
+  provider: string;
+  workspaceId: string;
+}
+
+export type MessagingInboundEvent =
+  | MessagingInboundMessage
+  | MessagingOutboundStatus
+  | MessagingWorkspaceRemoved;
+
+/**
+ * What an inbound connection rejects with when the platform states when it may be opened again
+ * (a rationed session start, a rate limit). Any error carrying `retryAfterMs` says the same; the
+ * holder waits at least that long, up to the longest wait it honors.
+ */
+export class MessagingInboundConnectionError extends Error {
+  override readonly name = "MessagingInboundConnectionError";
+  /** Earliest the connection may be opened again, in milliseconds from when this was thrown. */
+  readonly retryAfterMs: number;
+
+  constructor(message: string, options: { retryAfterMs: number; cause?: unknown }) {
+    super(message, { cause: options.cause });
+    this.retryAfterMs = options.retryAfterMs;
+  }
+}
 
 export interface WebSearchCapabilities {
   search: boolean;

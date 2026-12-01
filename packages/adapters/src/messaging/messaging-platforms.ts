@@ -3,6 +3,7 @@ import { isVitestRuntime } from "@rakazo/core/node/test-runtime";
 import { getLogger } from "@rakazo/logging";
 import { parseMarkdown } from "chat";
 import { inboundOrigin } from "../ingress/ingress-factory.js";
+import { discordMessaging } from "../providers/messaging/discord/discord-messaging.js";
 import { larkMessaging } from "../providers/messaging/lark/lark-messaging.js";
 import { photonMessaging } from "../providers/messaging/photon/photon-messaging.js";
 import { sendblueMessaging } from "../providers/messaging/sendblue/sendblue-messaging.js";
@@ -23,6 +24,7 @@ export const messagingPlatforms = {
   sendblue: sendblueMessaging,
   slack: slackMessaging,
   teams: teamsMessaging,
+  discord: discordMessaging,
   whatsapp: whatsappMessaging,
   telegram: telegramMessaging,
   lark: larkMessaging,

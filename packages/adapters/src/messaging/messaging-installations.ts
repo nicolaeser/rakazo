@@ -7,7 +7,7 @@ import type {
 } from "@rakazo/adapter-kit";
 import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
 import type { Actor, MessagingInstallationSummary } from "@rakazo/contracts";
-import { ClientError, chatAppWorkspaceKind } from "@rakazo/core";
+import { ClientError, chatAppWorkspaceKind, deadlineSignal, retry, withAbort } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
   IsolationError,
@@ -16,6 +16,7 @@ import {
   requireSpaceOwner,
   runAsSystem,
 } from "@rakazo/db";
+import { bestEffort } from "@rakazo/logging";
 import { credentialDigest } from "../secrets/credential-digest.js";
 import type { SecretCleanup, SecretCleanupDeps } from "../secrets/secret-cleanup.js";
 import {
@@ -25,6 +26,9 @@ import {
   savedSecretIn,
 } from "../secrets/secret-cleanup.js";
 import { installationSenderAddress } from "./installed-messaging-surface.js";
+
+/** How long a removal waits for the chat app to end its side, tries included. */
+const DISCONNECT_TIMEOUT_MS = 10_000;
 
 /** Whether an account is a server admin of this deployment. */
 export type ServerAdminLookup = (userId: string) => Promise<boolean>;
@@ -489,10 +493,11 @@ export class MessagingInstallations implements MessagingInstallationStore {
     );
   }
 
-  private async removeOwned(installation: OwnedInstallation) {
+  private async removeOwned(installation: OwnedInstallation & { workspaceId: string }) {
     await this.prisma.$transaction(async (tx) => {
       if (!(await this.dropIn(tx, installation))) throw new ClientError("CONFLICT", CHANGED);
     });
+    await this.endOnPlatform(installation.workspaceId);
     await finishSecretCleanup(this.cleanup, credential(installation.id, installation.ciphertext));
   }
 
@@ -527,6 +532,24 @@ export class MessagingInstallations implements MessagingInstallationStore {
       credential(installation.id, installation.ciphertext),
     );
     return true;
+  }
+
+  /**
+   * Tells a chat app with a side of its own to end that a connection is removed. It is told now
+   * and not from a job, which could end a connection the person has since made again. The
+   * removal has committed, so a chat app that cannot be told is only logged.
+   */
+  private async endOnPlatform(workspaceId: string): Promise<void> {
+    const disconnect = this.provider.disconnect?.bind(this.provider);
+    if (!disconnect) return;
+    const signal = deadlineSignal(DISCONNECT_TIMEOUT_MS);
+    await bestEffort(
+      `end a removed ${this.provider.provider} connection on the platform`,
+      withAbort(
+        retry(() => disconnect(workspaceId, signal), { attempts: 3, signal }),
+        signal,
+      ),
+    );
   }
 
   async isActive(id: string): Promise<boolean> {

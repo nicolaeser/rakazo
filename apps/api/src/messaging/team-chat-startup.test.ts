@@ -42,9 +42,15 @@ describe("team chat startup helpers", () => {
   it("keeps TeamChat to the home workspace of a platform that also receives other workspaces", () => {
     const room = (workspaceId?: string) =>
       message({ isDirect: false, provider: "teams", workspaceId });
-    expect(prefersTeamChatSurface(room("home"), "bot-1", "home")).toBe(true);
-    expect(prefersTeamChatSurface(room("elsewhere"), "bot-1", "home")).toBe(false);
-    expect(prefersTeamChatSurface(room(), "bot-1", "home")).toBe(false);
+    const platform = { homeWorkspaceId: "home", teamRoomsOnly: true };
+    expect(prefersTeamChatSurface(room("home"), "bot-1", platform)).toBe(true);
+    expect(prefersTeamChatSurface(room("elsewhere"), "bot-1", platform)).toBe(false);
+    expect(prefersTeamChatSurface(room(), "bot-1", platform)).toBe(false);
+  });
+
+  it("gives TeamChat no room of a platform whose rooms are team rooms only and that has no home workspace", () => {
+    const room = message({ isDirect: false, provider: "mock", workspaceId: "anyone" });
+    expect(prefersTeamChatSurface(room, "bot-1", { teamRoomsOnly: true })).toBe(false);
   });
 
   it("settles once the task ends, whether it succeeds or fails", async () => {

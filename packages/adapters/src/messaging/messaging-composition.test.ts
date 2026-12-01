@@ -18,11 +18,20 @@ const teams = {
   teamsAppPassword: "fake-app-password",
   teamsAppTenantId: "11111111-1111-4111-8111-111111111111",
 };
+const discord = {
+  discordBotToken: "fake-bot-token",
+  discordApplicationId: "100000000000000009",
+  discordClientSecret: "fake-client-secret",
+};
 const apiUrl = "https://api.example.test";
 
-/** The deployment's own surface, with Teams mounted on it as its settings mount it. */
+/** The deployment's own surface, with Teams and Discord mounted on it as their settings do. */
 const deployment = {
-  platforms: () => [{ provider: "teams", capabilities: { direct: true, groups: true } }],
+  platforms: () =>
+    ["teams", "discord"].map((provider) => ({
+      provider,
+      capabilities: { direct: true, groups: true },
+    })),
 } as unknown as MessagingSurface;
 
 function compose(
@@ -44,7 +53,13 @@ describe("installedMessaging", () => {
   it("connects no workspaces without their settings, and leaves the deployment's surface as it is", () => {
     // The Teams settings alone, flag off, are the direct-message platform of before.
     const { teamsWorkspaceInstall: _, ...directOnly } = teams;
-    for (const config of [{ apiUrl }, { apiUrl, ...directOnly, teamsWorkspaceInstall: "false" }])
+    // The Discord bot's own settings, without the client secret, are the same.
+    const { discordClientSecret: __, ...botOnly } = discord;
+    for (const config of [
+      { apiUrl },
+      { apiUrl, ...directOnly, teamsWorkspaceInstall: "false" },
+      { apiUrl, ...botOnly },
+    ])
       expect(compose(config, deployment)).toEqual({
         messaging: deployment,
         installations: undefined,
@@ -59,12 +74,13 @@ describe("installedMessaging", () => {
     ]);
   });
 
-  it("keeps organizations on the deployment's own surface", () => {
-    const { messaging, installations } = compose({ apiUrl, ...teams }, deployment);
+  it.each([
+    ["organizations", "teams", teams],
+    ["servers", "discord", discord],
+  ])("keeps %s on the deployment's own surface", (_, provider, settings) => {
+    const { messaging, installations } = compose({ apiUrl, ...settings }, deployment);
     expect(messaging).toBe(deployment);
-    expect(installations?.connectable()).toEqual([
-      { provider: "teams", directMessages: "personal" },
-    ]);
+    expect(installations?.connectable()).toEqual([{ provider, directMessages: "personal" }]);
   });
 
   it("offers the app that installs first when both connect workspaces", () => {
@@ -73,6 +89,14 @@ describe("installedMessaging", () => {
     expect(installations?.connectable().map(({ provider }) => provider)).toEqual([
       "slack",
       "teams",
+    ]);
+  });
+
+  it("offers the apps the deployment's own surface serves in the order they were added", () => {
+    const { installations } = compose({ apiUrl, ...teams, ...discord }, deployment);
+    expect(installations?.connectable().map(({ provider }) => provider)).toEqual([
+      "teams",
+      "discord",
     ]);
   });
 
@@ -94,9 +118,15 @@ describe("installedMessaging", () => {
     }
   });
 
-  it("offers no organization connection while the deployment's surface does not serve the app", () => {
-    expect(compose({ apiUrl, ...teams }, undefined).installations).toBeUndefined();
-  });
+  it.each([
+    ["organization", teams],
+    ["server", discord],
+  ])(
+    "offers no %s connection while the deployment's surface does not serve the app",
+    (_, settings) => {
+      expect(compose({ apiUrl, ...settings }, undefined).installations).toBeUndefined();
+    },
+  );
 
   it.each([
     ["client secret", { ...slack, slackClientSecret: undefined }],
@@ -117,6 +147,16 @@ describe("installedMessaging", () => {
   ])("refuses to start with organization connections missing the %s", (_, config) => {
     expect(() => compose({ apiUrl, ...config }, deployment)).toThrow(
       "Teams workspace connections require",
+    );
+  });
+
+  it.each([
+    ["bot token", { ...discord, discordBotToken: undefined }],
+    ["application ID", { ...discord, discordApplicationId: undefined }],
+    ["API_URL", { ...discord, apiUrl: undefined }],
+  ])("refuses to start with server connections missing the %s", (_, config) => {
+    expect(() => compose({ apiUrl, ...config }, deployment)).toThrow(
+      "Discord server connections require",
     );
   });
 });

@@ -587,6 +587,23 @@ it("starts each app's workspace connection from that app's own rows", async () =
   }
 });
 
+it("names a Discord connection a server", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["discord"] });
+  messaging.installations.list.mockResolvedValue({
+    available: false,
+    providers: [{ provider: "discord", directMessages: "personal", personalLinkAvailable: true }],
+    installations: [],
+  } as never);
+  const { open } = signInPopup();
+  try {
+    await renderOverlay();
+    await act(async () => buttonLabeled("Add Discord server").click());
+    expect(messaging.installations.start).toHaveBeenCalledWith({ provider: "discord" });
+  } finally {
+    open.mockRestore();
+  }
+});
+
 it("asks which bot a chat app links to when there are several", async () => {
   messaging.status.mockResolvedValue(statusWith([]));
   api.bots.list.mockResolvedValue([
