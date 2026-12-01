@@ -671,11 +671,8 @@ The holder disconnects a server with **Disconnect** in the menu on its row. The 
 server and its channels are no longer answered; to use it there again, connect the server again.
 Deleting the bot that answers a server, or the space it belongs to, disconnects it the same way.
 
-- When the bot is removed in Discord, by kicking it or deleting the server, the connection stays in
-  Rakazo and replies to that server are given up. Adding the bot to that server again with
-  **Add Discord server** makes the connection answer there again. Discord adds the bot before
-  Rakazo learns the server, so this holds even for someone other than the holder, who still sees
-  **Could not connect** unless they are a server admin and take it over.
+- When the bot is removed in Discord, by kicking it or deleting the server, the connection stays
+  listed in Rakazo until its holder disconnects it there.
 - When a connection stops answering without a disconnect, for example because its holder left the
   space, the bot stays in the server and Rakazo answers nothing there. A server admin can take the
   server over; otherwise remove the bot in the server's settings in Discord.
@@ -703,9 +700,7 @@ minutes, and opens none that would leave less than a tenth of the day's connecti
 - The bot sends files up to 20 MiB each, Discord's default
   ([uploading files](https://docs.discord.com/developers/reference#uploading-files)). A larger file
   is not sent, and the person gets `Could not send "<file name>".` instead.
-- Discord shows the bot typing for about 10 seconds after a direct message or a mention arrives,
-  not until the reply is sent. For a message in a thread it shows in the channel, not in the
-  thread.
+- Discord shows the bot typing for about 10 seconds, in the channel, not until the reply is sent.
 - A reply goes into the channel, or into the thread the message was in. Rakazo opens no threads.
 - A reply notifies only the people it mentions, never a role, `@everyone` or `@here`.
 - Posts from other bots and from webhooks are automated senders, handled by each conversation's

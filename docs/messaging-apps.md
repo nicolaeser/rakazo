@@ -140,9 +140,8 @@ Teammates only need to mention the bot. To message a bot of their own, each link
 messages as above. The bot uses its memory and notes only for your own messages, once you have
 linked your direct messages; it answers everyone else the way it answers a group chat.
 
-The bot sends files up to 20 MB each; for a larger one it tells you it could not send it. When
-your direct message or mention arrives, Discord shows the bot typing for about ten seconds, even
-when the answer takes longer. For a message in a thread, it shows in the channel.
+The bot sends files up to 20 MB each; for a larger one it tells you it could not send it. Discord
+shows it typing for about ten seconds, in the channel, even when the answer takes longer.
 
 A [routine](./routines.md) can also start from a **Discord message**.
 
