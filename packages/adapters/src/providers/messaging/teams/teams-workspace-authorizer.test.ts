@@ -106,7 +106,7 @@ it("refuses a code Microsoft no longer accepts as one to start over", async () =
   );
   const failure = new TeamsWorkspaceAuthorizer(config, fetcher).exchange("fake-code");
   await expect(failure).rejects.toBeInstanceOf(MessagingInstallRefusedError);
-  await expect(failure).rejects.toThrow(/^Microsoft Teams sign-in failed$/);
+  await expect(failure).rejects.toThrow(/^This sign-in expired. Start it again.$/);
 });
 
 it.each([

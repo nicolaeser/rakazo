@@ -7,7 +7,7 @@ import type {
 } from "@rakazo/adapter-kit";
 import { MessagingInstallRefusedError } from "@rakazo/adapter-kit";
 import type { Actor, MessagingInstallationSummary } from "@rakazo/contracts";
-import { ClientError } from "@rakazo/core";
+import { ClientError, chatAppWorkspaceKind } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
   IsolationError,
@@ -51,7 +51,7 @@ type MessagingRegistration = MessagingWorkspaceServing & {
   isServerAdmin?: ServerAdminLookup | undefined;
 };
 
-const CHANGED = "Workspace connection changed; try again";
+const CHANGED = "This connection changed. Try again.";
 
 /**
  * One chat app's connected workspaces. OAuth state is short-lived, single-use and tied to a user,
@@ -71,6 +71,11 @@ export class MessagingInstallations implements MessagingInstallationStore {
 
   private get cleanup(): SecretCleanupDeps {
     return { prisma: this.prisma, secrets: this.secrets, jobs: this.cleanupJobs };
+  }
+
+  /** Why only a server admin may connect here, in the words this chat app's people use. */
+  private get adminOnly(): string {
+    return `Only a server admin can connect this ${chatAppWorkspaceKind(this.provider.provider)}.`;
   }
 
   private async isServerAdmin(userId: string): Promise<boolean> {
@@ -121,7 +126,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
         requireSpaceOwner(this.prisma, actor),
       );
       if (this.adminConnects && !(await this.isServerAdmin(actor.userId)))
-        throw new ClientError("FORBIDDEN", "Only a server admin can connect this workspace");
+        throw new ClientError("FORBIDDEN", this.adminOnly);
     }
     const bot = botId
       ? await this.prisma.bot.findFirst({
@@ -162,7 +167,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
   /** Only the user who started it may finish, so a forwarded authorize link cannot attach their workspace. */
   async complete(actor: Actor, state: string, code: string): Promise<void> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(state) || !code || code.length > 4096)
-      throw new MessagingInstallRefusedError("Invalid authorization");
+      throw MessagingInstallRefusedError.expired();
     await runAsSystem("complete messaging workspace installation", async () => {
       const session = await this.prisma.messagingInstallSession.findUnique({
         where: { id: credentialDigest(state) },
@@ -173,11 +178,11 @@ export class MessagingInstallations implements MessagingInstallationStore {
         session.provider !== this.provider.provider ||
         session.expiresAt <= new Date()
       )
-        throw new MessagingInstallRefusedError("Authorization expired");
+        throw MessagingInstallRefusedError.expired();
       const claimed = await this.prisma.messagingInstallSession.deleteMany({
         where: { id: session.id, expiresAt: { gt: new Date() } },
       });
-      if (claimed.count !== 1) throw new MessagingInstallRefusedError("Authorization expired");
+      if (claimed.count !== 1) throw MessagingInstallRefusedError.expired();
       // Membership and bot ownership can change while the platform is authorizing.
       const bot = await this.prisma.bot.findFirst({
         where: {
@@ -190,14 +195,18 @@ export class MessagingInstallations implements MessagingInstallationStore {
       const member = await this.prisma.spaceMember.findFirst({
         where: { spaceId: session.spaceId, userId: session.userId },
       });
-      if (!bot || !member)
-        throw new MessagingInstallRefusedError("Installation owner is no longer available");
+      // The bot was archived or the person left the Space: starting again picks one they have.
+      if (!bot || !member) throw MessagingInstallRefusedError.expired();
+      const noun = chatAppWorkspaceKind(this.provider.provider);
       const shared = this.served.sharedCredential;
       if (shared && !isOwnerRole(member.role))
-        throw new MessagingInstallRefusedError("Only the space owner can connect this workspace");
+        throw new MessagingInstallRefusedError(
+          "FORBIDDEN",
+          `Only an owner of this Space can connect this ${noun}.`,
+        );
       const admin = shared && (await this.isServerAdmin(session.userId));
       if (this.adminConnects && !admin)
-        throw new MessagingInstallRefusedError("Only a server admin can connect this workspace");
+        throw new MessagingInstallRefusedError("FORBIDDEN", this.adminOnly);
       const external = await this.provider.exchange(code);
       const where = {
         provider_workspaceId: { provider: session.provider, workspaceId: external.workspaceId },
@@ -207,8 +216,12 @@ export class MessagingInstallations implements MessagingInstallationStore {
       // in again renews it, and moving it to another bot is a change of bot.
       const heldElsewhere =
         existing && (existing.spaceId !== session.spaceId || existing.userId !== session.userId);
-      if (heldElsewhere && !admin)
-        throw new MessagingInstallRefusedError("Workspace is already connected");
+      const held = () =>
+        new MessagingInstallRefusedError(
+          "CONFLICT",
+          `Someone else already connected this ${noun}.`,
+        );
+      if (heldElsewhere && !admin) throw held();
       // A server admin takes over a workspace someone else holds: that connection ends, and the
       // workspace's rooms start again under a new one.
       const takenOver = heldElsewhere ? existing : undefined;
@@ -251,13 +264,13 @@ export class MessagingInstallations implements MessagingInstallationStore {
                 ownerAddress,
               },
             });
-            if (updated.count !== 1) throw new MessagingInstallRefusedError(CHANGED);
+            if (updated.count !== 1) throw new MessagingInstallRefusedError("CONFLICT", CHANGED);
             if (replaced) await recordSecretCleanup(this.cleanup, tx, replaced);
           } else {
             // The earlier connection goes in the transaction that brings the new one, so a failure
             // partway leaves the workspace connected as it was.
             if (takenOver && !(await this.dropIn(tx, takenOver)))
-              throw new MessagingInstallRefusedError(CHANGED);
+              throw new MessagingInstallRefusedError("CONFLICT", CHANGED);
             // The unique workspace key prevents concurrent installs claiming two tenants.
             await tx.messagingInstallation.create({
               data: {
@@ -280,8 +293,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
         // the installation holds after all.
         await cleanUpUnsavedSecret(this.cleanup, credential(id, sealed.ciphertext));
         // Another space installed the same workspace first.
-        if (!kept && isUniqueViolation(error))
-          throw new MessagingInstallRefusedError("Workspace is already connected");
+        if (!kept && isUniqueViolation(error)) throw held();
         throw error;
       }
       if (replaced) await finishSecretCleanup(this.cleanup, replaced);

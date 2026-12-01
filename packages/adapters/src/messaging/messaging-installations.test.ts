@@ -151,7 +151,7 @@ it("binds a hashed one-use state to the tenant and stores only the sealed creden
 it("rejects expired and forged state before contacting Slack", async () => {
   const f = fixture();
   const state = await begin(f);
-  await expect(f.manager.complete(actor, "forged", "code")).rejects.toThrow("Invalid");
+  await expect(f.manager.complete(actor, "forged", "code")).rejects.toThrow("expired");
   f.setSession({ ...f.getSession()!, expiresAt: new Date(0) });
   await expect(f.manager.complete(actor, state, "code")).rejects.toThrow("expired");
   expect(f.provider.exchange).not.toHaveBeenCalled();
@@ -184,7 +184,7 @@ it("rechecks membership and bot ownership after authorization", async () => {
   const f = fixture();
   const state = await begin(f);
   f.prisma.spaceMember.findFirst.mockResolvedValueOnce(null as never);
-  await expect(f.manager.complete(actor, state, "code")).rejects.toThrow("owner");
+  await expect(f.manager.complete(actor, state, "code")).rejects.toThrow("expired");
   expect(f.provider.exchange).not.toHaveBeenCalled();
 });
 it("requires an owned, active bot before creating an install URL", async () => {
@@ -412,11 +412,14 @@ function credential(installationId: string, ref: string) {
 function stored(recordId: unknown) {
   return expect.objectContaining({ recordId });
 }
-it("refuses a link that cannot finish as one the person can act on", async () => {
+it("refuses a link that cannot finish as one the person can act on, saying why", async () => {
   const f = fixture();
-  await expect(f.manager.complete(actor, "forged", "code")).rejects.toBeInstanceOf(
-    MessagingInstallRefusedError,
-  );
+  const forged = f.manager.complete(actor, "forged", "code");
+  await expect(forged).rejects.toBeInstanceOf(MessagingInstallRefusedError);
+  await expect(forged).rejects.toMatchObject({
+    kind: "BAD_REQUEST",
+    message: "This sign-in expired. Start it again.",
+  });
   const state = await begin(f);
   f.setInstallation({
     id: "other",
@@ -425,9 +428,12 @@ it("refuses a link that cannot finish as one the person can act on", async () =>
     botId: "bot-b",
     ciphertext: "other-secret",
   });
-  await expect(f.manager.complete(actor, state, "code")).rejects.toBeInstanceOf(
-    MessagingInstallRefusedError,
-  );
+  const held = f.manager.complete(actor, state, "code");
+  await expect(held).rejects.toBeInstanceOf(MessagingInstallRefusedError);
+  await expect(held).rejects.toMatchObject({
+    kind: "CONFLICT",
+    message: "Someone else already connected this workspace.",
+  });
 });
 it("refuses a workspace another space installed first", async () => {
   const f = fixture();

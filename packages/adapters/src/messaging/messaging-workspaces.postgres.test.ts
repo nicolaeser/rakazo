@@ -485,9 +485,10 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
       // A sign-in started before only server admins connected, or by one who no longer is.
       const started = await begin();
       admins.delete(actors[0]!.userId);
-      await expect(composed!.complete(actors[0]!, started, "fake-code")).rejects.toBeInstanceOf(
-        MessagingInstallRefusedError,
-      );
+      await expect(composed!.complete(actors[0]!, started, "fake-code")).rejects.toMatchObject({
+        kind: "FORBIDDEN",
+        message: "Only a server admin can connect this organization.",
+      });
       expect(microsoftFetch).not.toHaveBeenCalled();
       expect(await connected()).toBeNull();
       admins.add(actors[0]!.userId);

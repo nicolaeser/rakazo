@@ -82,7 +82,7 @@ export class TeamsWorkspaceAuthorizer implements MessagingWorkspaceAuthorizer {
     }
     // A code that expired or was already used; signing in again gets a fresh one.
     if (response.status === 400 && result?.error === "invalid_grant")
-      throw new MessagingInstallRefusedError(FAILED);
+      throw MessagingInstallRefusedError.expired();
     if (!response.ok || typeof result?.id_token !== "string") throw new Error(FAILED);
     const claims = this.verifiedClaims(result.id_token);
     const name =

@@ -450,3 +450,19 @@ test("Microsoft Teams links DMs with a code and adds organizations through its o
   await page.getByRole("menuitemcheckbox", { name: "Answer unlinked DMs", exact: true }).click();
   await expect.poll(() => directMessages).toEqual([{ id: "install-teams-2", enabled: true }]);
 });
+
+test("a workspace sign-in the server refuses says why", async ({ page }, testInfo) => {
+  const reason = "Only a server admin can connect this organization.";
+  await page.route("**/rpc/messaging/installations/complete", (route) =>
+    route.fulfill({
+      status: 403,
+      json: { json: { defined: false, code: "FORBIDDEN", status: 403, message: reason } },
+    }),
+  );
+  const stamp = Date.now();
+  await signup(page, `teams-refused-${stamp}@rakazo.test`, "password12", `Refused ${stamp}`);
+  await page.goto("/messaging/teams/callback?state=fake-state&code=fake-code");
+  await expect(page.getByText(reason, { exact: true })).toBeVisible();
+  await expect(page.getByText("Could not connect", { exact: true })).toBeHidden();
+  await captureScreenshot(page, testInfo, "messaging-connection-refused");
+});
