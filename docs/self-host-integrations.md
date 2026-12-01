@@ -567,15 +567,15 @@ the Integrations screen are a separate connection from this messaging surface.
 
 One Discord application and its bot serve the whole deployment. Each person links their own direct
 messages with the bot to one of their bots with a code. A server's channels are team
-conversations, as in a Slack workspace: someone connects the server from Messaging settings by
-adding the bot to it, and its channels answer as their bot. Channels are never linked person by
-person.
+conversations, as in a Slack workspace: an owner of a Space connects the server from Messaging
+settings by adding the bot to it, and its channels answer as their bot. Channels are never linked
+person by person.
 
 Set these on the API and worker:
 
 | Setting                  | Value                                                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `DISCORD_APPLICATION_ID` | The **Application ID** on the application's **General Information** page                                    |
+| `DISCORD_APPLICATION_ID` | The **Application ID** on the application's **General Information** page                                     |
 | `DISCORD_BOT_TOKEN`      | The token from **Reset Token** on the **Bot** page                                                           |
 | `DISCORD_CLIENT_SECRET`  | Optional: lets people [connect servers](#connect-servers); startup then fails without `API_URL` or the above |
 
@@ -598,8 +598,10 @@ it.
    shows it only once, and anyone who has it can act as the bot.
 3. On the same page, under **Privileged Gateway Intents**, turn on **Message Content Intent** and
    save. Without it Discord refuses the connection and no message arrives at all, not even a direct
-   message; the API logs an error naming the intent and tries again only after a long wait. An
-   application in 100 or more servers needs Discord's verification and its approval for this
+   message; the API logs an error naming the intent and tries again only after 5 to 12.5 minutes,
+   each try spending one of the bot's daily connections (see [What runs where](#what-runs-where)).
+   The switch is enough while fewer than 10,000 people can see the bot. Past that, or once the
+   application is verified, which Discord requires at 100 servers, Discord must also approve the
    intent ([privileged intents](https://docs.discord.com/developers/events/gateway#privileged-intents)).
 4. Set both settings on the API and worker, then restart both.
 
@@ -627,14 +629,20 @@ secret; no second application is needed.
    ([bot authorization flow](https://docs.discord.com/developers/topics/oauth2#bot-authorization-flow)).
 4. Set `DISCORD_CLIENT_SECRET` and `API_URL` on the API and worker, then restart both.
 
-A person then connects from **Settings → Messaging** by choosing **Add Discord server**, picking a
-server on Discord's page and confirming the bot's permissions. Discord offers the servers where
-they have the proper permissions, which in practice means **Manage Server**. The button that links
-direct messages reads **Link DMs** from then on, and **Connect** on a deployment where servers
-cannot connect. The server answers as their first bot in the space they have open, and is named as
-Discord names it. The first one to connect a server holds it: anyone else sees
-**Could not connect**, and the holder can reconnect only with the same bot and space. The
-connection lasts while its owner stays a member of that space and the bot stays active.
+Someone then connects from **Settings → Messaging** by choosing **Add Discord server**, picking a
+server on Discord's page and confirming the bot's permissions. Only an owner of the Space they have
+open sees that button, and Discord offers only the servers where they have the proper permissions,
+which in practice means **Manage Server**. Beside it, the button that links direct messages reads
+**Link DMs**; for everyone else, and on a deployment where servers cannot connect, it reads
+**Connect**. The server answers as their first bot in the space they have open, and is named as
+Discord names it.
+
+Holding a server works as for a [Teams organization](#connect-organizations): the first one to
+connect it holds it, anyone else sees **Could not connect**, and a server admin takes it over
+instead. Discord still decides who may add the bot, so the admin also needs that right in the
+server. The holder's menu has **Change bot**, as for Teams, and **Disconnect** (below). It has no
+**Answer unlinked DMs**, because a Discord direct message names no server. A takeover or a bot
+change leaves the bot in the server.
 
 Only the person who started a connection can finish it, in the web app, and Rakazo takes the server
 from Discord's answer to the sign-in, never from the address the browser comes back with. Mobile
@@ -666,8 +674,8 @@ Deleting the bot that answers a server, or the space it belongs to, disconnects 
 - When the bot is removed in Discord, by kicking it or deleting the server, the connection stays
   listed in Rakazo until its holder disconnects it there.
 - When a connection stops answering without a disconnect, for example because its holder left the
-  space, the bot stays in the server and Rakazo answers nothing there. Remove the bot in the
-  server's settings in Discord.
+  space, the bot stays in the server and Rakazo answers nothing there. A server admin can take the
+  server over; otherwise remove the bot in the server's settings in Discord.
 
 #### What runs where
 
@@ -679,8 +687,8 @@ it again. Replies go out from the API and the worker.
 
 Discord allows a bot 1,000 new connections a day and resets its token when it goes over
 ([identifying](https://docs.discord.com/developers/events/gateway#identifying)). Rakazo therefore
-waits between attempts, from 30 seconds up to 10 minutes, and keeps a reserve of that budget, so a
-lost connection is not opened again at once.
+waits before opening a lost connection again, 30 seconds at first and doubling up to about 10
+minutes, and opens none that would leave less than a tenth of the day's connections.
 
 #### Limits
 
@@ -692,8 +700,7 @@ lost connection is not opened again at once.
 - The bot sends files up to 20 MiB each, Discord's default
   ([uploading files](https://docs.discord.com/developers/reference#uploading-files)). A larger file
   is not sent, and the person gets `Could not send "<file name>".` instead.
-- Discord shows the bot typing for about 10 seconds after a message arrives, not until the reply is
-  sent.
+- Discord shows the bot typing for about 10 seconds, in the channel, not until the reply is sent.
 - A reply goes into the channel, or into the thread the message was in. Rakazo opens no threads.
 - A reply notifies only the people it mentions, never a role, `@everyone` or `@here`.
 - Posts from other bots and from webhooks are automated senders, handled by each conversation's
@@ -705,7 +712,8 @@ lost connection is not opened again at once.
 
 #### Verify the setup
 
-1. Connect a server you are in with **Add Discord server**. The bot should join the server.
+1. As an owner of the Space you have open, connect a server you manage with
+   **Add Discord server**. The bot should join the server.
 2. In Discord, open a direct message with the bot. In Rakazo, choose **Link DMs** next to Discord
    and send the code there. The bot should confirm the link and then answer a message.
 3. Mention the bot in a channel of that server. The answer should arrive in the channel, from the
@@ -715,22 +723,33 @@ lost connection is not opened again at once.
 
 #### Troubleshooting
 
-- **Nothing arrives, not even direct messages**: check that **Message Content Intent** is on and
-  that `DISCORD_BOT_TOKEN` is the current token. A reset, by you or by Discord after too many
-  connections, ends the old one. After fixing it, restart the API instead of waiting for its next
-  attempt.
-- **Direct messages are answered, a channel is not**: nobody connected the server, the bot may not
-  view or send messages in that channel, or the conversation is set to **Mentions only** and nobody
+- **Nothing arrives, not even direct messages**: the API logs `discord gateway ready` once it holds
+  the connection. Until then it logs `messaging inbound connection lost` with
+  `connection: "discord"` and an error that says what to fix, such as
+  `Discord refused the Message Content intent. Enable it for the application under Bot, Privileged Gateway Intents, in the Discord Developer Portal.`
+  or `Discord rejected the bot token. Check DISCORD_BOT_TOKEN.` A token reset, by you or by Discord
+  after too many connections, ends the old token. After fixing it, restart the API instead of
+  waiting for its next attempt.
+- **Direct messages are answered, a channel is not**: when the API logs `messaging inbound dropped`
+  with `reason: "room of no connected workspace"`, nobody connected the server or its connection
+  stopped answering (see [Disconnect servers](#disconnect-servers)). Otherwise the bot may not view
+  or send messages in that channel, or the conversation is set to **Mentions only** and nobody
   mentioned the bot.
+- **The bot answers nothing after many restarts**: every start of the API opens a new connection,
+  and Discord counts them. When the error in `messaging inbound connection lost` reads
+  `Discord allows this bot <N> more Gateway sessions of <T> for now, and <R> are kept in reserve`,
+  the day's count is nearly spent. The API opens the connection by itself once Discord resets the
+  count, within a day; restarting it again does not help.
 - **A direct message gets no answer**: the person has not linked their direct messages, or no
   longer shares a server with the bot.
-- **No Add Discord server in Messaging settings**: `DISCORD_CLIENT_SECRET` is not set on the API, or
-  the API has not restarted since.
+- **No Add Discord server in Messaging settings**: the person is not an owner of the Space they
+  have open, `DISCORD_CLIENT_SECRET` is not set on the API, or the API has not restarted since.
 - **Discord shows an error instead of its server picker**: the redirect is not registered exactly
   as above, or **Public Bot** is off and the person is not the application's owner.
-- **Could not connect after Discord's page**: someone else already holds that server, the person
-  cancelled on Discord's page, or more than 10 minutes passed after choosing
-  **Add Discord server**.
+- **Could not connect after Discord's page**: the server is already connected, by someone else or
+  to another of the person's bots or spaces, and the person is not a server admin. Otherwise they
+  cancelled on Discord's page, stopped being the Space's owner meanwhile, or took more than 10
+  minutes after choosing **Add Discord server**.
 - **One message got no answer during a deploy**: it was sent while no API instance held the
   connection. Send it again.
 - **The bot left a server**: someone disconnected it in Rakazo, or deleted the bot that answered
