@@ -52,10 +52,10 @@ organization's bot answers it if the person who connected the organization turne
 below); otherwise it does not answer ordinary messages.
 
 To use a bot in channels and group chats, the organization has to be connected. Only an owner of the
-Space you have open sees **Add Microsoft Teams organization** in **Settings → Messaging**, and for
-the organization that runs your server's Teams app, only one who is also a server admin, chosen by
-your operator. On most servers that is the only organization, so only a server admin sees it. Choose
-it and sign in with your Microsoft work account. The sign-in finishes in the Rakazo web app, so on
+Space you have open sees **Add Microsoft Teams organization** in **Settings → Messaging**. The
+organization that runs your server's Teams app connects only for an owner who is also a server
+admin, chosen by your operator. On most servers that is the only organization, so only a server
+admin sees the button. Choose it and sign in with your Microsoft work account. The sign-in finishes in the Rakazo web app, so on
 mobile, sign in to Rakazo in the browser it opens if asked, then return to the app. The organization
 is then listed with the bot that answers its channels and group chats: your first bot in the Space
 you had open. Add the app to a team or a group chat and mention it. In a channel it replies in the
