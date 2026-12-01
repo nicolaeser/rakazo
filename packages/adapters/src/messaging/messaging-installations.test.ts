@@ -485,6 +485,12 @@ it("takes over nothing when the workspace's connection changed after it was read
     stored(expect.any(String)),
   );
 });
+it("lets an owner of the Space who is no server admin connect where the sign-in shows they may", async () => {
+  const f = fixture(true, { ...shared, isServerAdmin: async () => false });
+  expect(await f.manager.canConnect(actor)).toBe(true);
+  await f.manager.complete(actor, await begin(f), "code");
+  expect(f.getInstallation()).toMatchObject({ workspaceId: "T1", userId: "user-a" });
+});
 /** A connection of the shared registration, about to move to another of its holder's bots. */
 async function connected(f: ReturnType<typeof fixture>) {
   await f.manager.complete(actor, await begin(f), "code");

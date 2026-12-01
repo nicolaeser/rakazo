@@ -47,8 +47,6 @@ export type MessagingWorkspaceServing = {
 };
 
 type MessagingRegistration = MessagingWorkspaceServing & {
-  /** The registration's own workspace, which only a server admin connects. */
-  homeWorkspaceId?: string | undefined;
   /** Absent where nobody is a server admin: a process that connects no workspaces. */
   isServerAdmin?: ServerAdminLookup | undefined;
 };
@@ -79,12 +77,12 @@ export class MessagingInstallations implements MessagingInstallationStore {
     return (await this.served.isServerAdmin?.(userId)) ?? false;
   }
 
-  /** The registration's own workspace, which only a server admin connects or changes. */
-  private isHome(workspaceId: string): boolean {
-    return (
-      this.served.sharedCredential &&
-      (Boolean(this.provider.homeWorkspaceOnly) || workspaceId === this.served.homeWorkspaceId)
-    );
+  /**
+   * Whether only a server admin connects a workspace here: the shared registration answers any
+   * workspace someone signs in to, and this platform's sign-in does not show they administer it.
+   */
+  private get adminConnects(): boolean {
+    return this.served.sharedCredential && Boolean(this.provider.signInProvesMembershipOnly);
   }
 
   /**
@@ -92,18 +90,14 @@ export class MessagingInstallations implements MessagingInstallationStore {
    * One made before that rule, or whose holder is no longer a server admin, keeps answering as it
    * did, and its holder can still narrow or end it.
    */
-  private async requireConnector(held: {
-    spaceId: string;
-    userId: string;
-    workspaceId: string;
-  }): Promise<void> {
+  private async requireConnector(held: { spaceId: string; userId: string }): Promise<void> {
     const member = await this.prisma.spaceMember.findUnique({
       where: { spaceId_userId: { spaceId: held.spaceId, userId: held.userId } },
       select: { role: true },
     });
     if (!member || !isOwnerRole(member.role))
       throw new ClientError("FORBIDDEN", "Only an owner of the Space can change this connection");
-    if (this.isHome(held.workspaceId) && !(await this.isServerAdmin(held.userId)))
+    if (this.adminConnects && !(await this.isServerAdmin(held.userId)))
       throw new ClientError("FORBIDDEN", "Only a server admin can change this connection");
   }
 
@@ -117,7 +111,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
       }),
     );
     if (!member || !isOwnerRole(member.role)) return false;
-    return !this.provider.homeWorkspaceOnly || this.isServerAdmin(actor.userId);
+    return !this.adminConnects || this.isServerAdmin(actor.userId);
   }
 
   /** Without a chosen bot, the workspace answers as the user's first bot in the current space. */
@@ -126,8 +120,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
       await runAsSystem("check who may connect a messaging workspace", () =>
         requireSpaceOwner(this.prisma, actor),
       );
-      // The workspace is only known once sign-in completes, unless it can only be this one.
-      if (this.provider.homeWorkspaceOnly && !(await this.isServerAdmin(actor.userId)))
+      if (this.adminConnects && !(await this.isServerAdmin(actor.userId)))
         throw new ClientError("FORBIDDEN", "Only a server admin can connect this workspace");
     }
     const bot = botId
@@ -202,6 +195,9 @@ export class MessagingInstallations implements MessagingInstallationStore {
       const shared = this.served.sharedCredential;
       if (shared && !isOwnerRole(member.role))
         throw new MessagingInstallRefusedError("Only the space owner can connect this workspace");
+      const admin = shared && (await this.isServerAdmin(session.userId));
+      if (this.adminConnects && !admin)
+        throw new MessagingInstallRefusedError("Only a server admin can connect this workspace");
       const external = await this.provider.exchange(code);
       const where = {
         provider_workspaceId: { provider: session.provider, workspaceId: external.workspaceId },
@@ -212,14 +208,8 @@ export class MessagingInstallations implements MessagingInstallationStore {
         (existing.spaceId !== session.spaceId ||
           existing.userId !== session.userId ||
           existing.botId !== session.botId);
-      const home = this.isHome(external.workspaceId);
-      if (heldElsewhere || home) {
-        const admin = shared && (await this.isServerAdmin(session.userId));
-        if (heldElsewhere && !admin)
-          throw new MessagingInstallRefusedError("Workspace is already connected");
-        if (!admin)
-          throw new MessagingInstallRefusedError("Only a server admin can connect this workspace");
-      }
+      if (heldElsewhere && !admin)
+        throw new MessagingInstallRefusedError("Workspace is already connected");
       // A server admin takes over a workspace someone else holds: that connection ends, and the
       // workspace's rooms start again under a new one.
       const takenOver = heldElsewhere ? existing : undefined;
@@ -451,7 +441,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
       if (enabled) {
         const row = await this.prisma.messagingInstallation.findFirst({
           where: held,
-          select: { spaceId: true, userId: true, workspaceId: true },
+          select: { spaceId: true, userId: true },
         });
         if (!row) return false;
         await this.requireConnector(row);
