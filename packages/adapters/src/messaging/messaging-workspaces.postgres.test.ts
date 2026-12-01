@@ -145,6 +145,34 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
       await system.member.delete({ where: { id: memberId } });
     }
   }
+  /** A Teams connection written as one made before only owners and server admins connected. */
+  async function earlierConnection(holder: Actor, botId: string, workspaceId: string) {
+    const id = randomUUID().replaceAll("-", "");
+    const sealed = await secrets.put(
+      workspaceId,
+      {
+        operationId: id,
+        traceId: id,
+        spaceId: holder.spaceId,
+        userId: holder.userId,
+        signal: AbortSignal.timeout(10_000),
+      },
+      { recordId: id },
+    );
+    await system.messagingInstallation.create({
+      data: {
+        id,
+        provider: "teams",
+        workspaceId,
+        workspaceName: "Fabrikam",
+        spaceId: holder.spaceId,
+        userId: holder.userId,
+        botId,
+        ciphertext: sealed.ciphertext,
+      },
+    });
+    return id;
+  }
   const room = (overrides: Partial<MessagingInboundMessage> = {}): MessagingInboundMessage => ({
     type: "message",
     provider: "teams",
@@ -517,6 +545,51 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
       kind: "NOT_FOUND",
     });
     expect(await row("teams")).toMatchObject({ answersDirectMessages: true });
+  });
+
+  it("lets a plain member holding an earlier organization connection turn its direct messages off, not on", async () => {
+    await asPlainMember(async (member, botId) => {
+      const id = await earlierConnection(member, botId, randomUUID());
+      await expect(workspaces.setDirectMessages(member, id, true)).rejects.toMatchObject({
+        kind: "FORBIDDEN",
+      });
+      await system.messagingInstallation.update({
+        where: { id },
+        data: { answersDirectMessages: true },
+      });
+      await workspaces.setDirectMessages(member, id, false);
+      expect(await system.messagingInstallation.findUnique({ where: { id } })).toMatchObject({
+        answersDirectMessages: false,
+      });
+    });
+  });
+
+  it("moves an earlier organization connection a plain member holds to no other bot", async () => {
+    await asPlainMember(async (member, botId) => {
+      const id = await earlierConnection(member, botId, randomUUID());
+      const second = await system.bot.create({
+        data: { spaceId: member.spaceId, userId: member.userId, name: "Second", color: "ink" },
+      });
+      await expect(workspaces.setBot(member, id, second.id)).rejects.toMatchObject({
+        kind: "FORBIDDEN",
+      });
+      expect(await system.messagingInstallation.findUnique({ where: { id } })).toMatchObject({
+        botId,
+      });
+    });
+  });
+
+  it("opens the registration's own organization to more people only while its holder is a server admin", async () => {
+    const id = await earlierConnection(actors[0]!, bots[0]!, HOME);
+    try {
+      await expect(teamsOnly.setDirectMessages(actors[0]!, id, true)).rejects.toMatchObject({
+        kind: "FORBIDDEN",
+      });
+      admins.add(actors[0]!.userId);
+      expect(await teamsOnly.setDirectMessages(actors[0]!, id, true)).toBe(true);
+    } finally {
+      await system.messagingInstallation.deleteMany({ where: { id } });
+    }
   });
 
   it("gives a workspace with its own credential no such choice and no change of bot", async () => {

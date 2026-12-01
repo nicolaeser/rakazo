@@ -79,6 +79,34 @@ export class MessagingInstallations implements MessagingInstallationStore {
     return (await this.served.isServerAdmin?.(userId)) ?? false;
   }
 
+  /** The registration's own workspace, which only a server admin connects or changes. */
+  private isHome(workspaceId: string): boolean {
+    return (
+      this.served.sharedCredential &&
+      (Boolean(this.provider.homeWorkspaceOnly) || workspaceId === this.served.homeWorkspaceId)
+    );
+  }
+
+  /**
+   * Moving a connection to another bot or opening it to more people asks what connecting it would.
+   * One made before that rule, or whose holder is no longer a server admin, keeps answering as it
+   * did, and its holder can still narrow or end it.
+   */
+  private async requireConnector(held: {
+    spaceId: string;
+    userId: string;
+    workspaceId: string;
+  }): Promise<void> {
+    const member = await this.prisma.spaceMember.findUnique({
+      where: { spaceId_userId: { spaceId: held.spaceId, userId: held.userId } },
+      select: { role: true },
+    });
+    if (!member || !isOwnerRole(member.role))
+      throw new ClientError("FORBIDDEN", "Only an owner of the Space can change this connection");
+    if (this.isHome(held.workspaceId) && !(await this.isServerAdmin(held.userId)))
+      throw new ClientError("FORBIDDEN", "Only a server admin can change this connection");
+  }
+
   /** Whether this person may connect a workspace of this chat app from their open Space. */
   async canConnect(actor: Actor): Promise<boolean> {
     if (!this.served.sharedCredential) return true;
@@ -184,9 +212,7 @@ export class MessagingInstallations implements MessagingInstallationStore {
         (existing.spaceId !== session.spaceId ||
           existing.userId !== session.userId ||
           existing.botId !== session.botId);
-      const home =
-        shared &&
-        (this.provider.homeWorkspaceOnly || external.workspaceId === this.served.homeWorkspaceId);
+      const home = this.isHome(external.workspaceId);
       if (heldElsewhere || home) {
         const admin = shared && (await this.isServerAdmin(session.userId));
         if (heldElsewhere && !admin)
@@ -362,17 +388,12 @@ export class MessagingInstallations implements MessagingInstallationStore {
       if (!held) return undefined;
       if (!this.served.sharedCredential)
         throw new ClientError("BAD_REQUEST", "This connection's bot cannot be changed.");
-      const [bot, member] = await Promise.all([
-        this.prisma.bot.findFirst({
-          where: { id: botId, spaceId: held.spaceId, userId: held.userId, archivedAt: null },
-          select: { id: true, name: true },
-        }),
-        this.prisma.spaceMember.findFirst({
-          where: { spaceId: held.spaceId, userId: held.userId },
-          select: { id: true },
-        }),
-      ]);
-      if (!bot || !member) throw new ClientError("NOT_FOUND", "Bot not found");
+      await this.requireConnector(held);
+      const bot = await this.prisma.bot.findFirst({
+        where: { id: botId, spaceId: held.spaceId, userId: held.userId, archivedAt: null },
+        select: { id: true, name: true },
+      });
+      if (!bot) throw new ClientError("NOT_FOUND", "Bot not found");
       if (bot.id === held.botId) return this.summary({ ...held, bot });
       // The sealed value is bound to the record id, so it moves with it.
       const moved = randomBytes(16).toString("hex");
@@ -426,6 +447,14 @@ export class MessagingInstallations implements MessagingInstallationStore {
         if (await this.prisma.messagingInstallation.count({ where: held }))
           throw new ClientError("BAD_REQUEST", "This connection has no such choice.");
         return false;
+      }
+      if (enabled) {
+        const row = await this.prisma.messagingInstallation.findFirst({
+          where: held,
+          select: { spaceId: true, userId: true, workspaceId: true },
+        });
+        if (!row) return false;
+        await this.requireConnector(row);
       }
       const updated = await this.prisma.messagingInstallation.updateMany({
         where: held,
