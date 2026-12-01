@@ -52,12 +52,18 @@ export interface DiscordListenerTiming {
   /** How long events already received get to be handed over once the connection is told to close. */
   drainMs: number;
   lookupMs: number;
+  /**
+   * How long one message may take to be processed. Past it, the message is given up and its
+   * channel moves on. It is not handed over again: processing it goes on, and would run twice.
+   */
+  deliverMs: number;
 }
 
 const TIMING: DiscordListenerTiming = {
   retryDelaysMs: [2_000, 10_000, 30_000, 60_000],
   drainMs: 5_000,
   lookupMs: 5_000,
+  deliverMs: 60_000,
 };
 
 /**
@@ -84,6 +90,14 @@ class ProcessingFailed extends Error {
 
   constructor(status: number) {
     super(`Processing the message failed (${status})`);
+  }
+}
+
+class ProcessingOverdue extends Error {
+  override readonly name = "ProcessingOverdue";
+
+  constructor(ms: number) {
+    super(`Processing the message took longer than ${ms} ms`);
   }
 }
 
@@ -124,7 +138,7 @@ export function discordListener(options: {
   timing?: Partial<DiscordListenerTiming>;
 }): NonNullable<MessagingPlatform["listen"]> {
   const { applicationId, request, open } = options;
-  const { retryDelaysMs, drainMs, lookupMs } = { ...TIMING, ...options.timing };
+  const { retryDelaysMs, drainMs, lookupMs, deliverMs } = { ...TIMING, ...options.timing };
 
   return async (deliver, signal) => {
     /** Ends the waits between tries, so what is held is tried once more and then given up. */
@@ -221,13 +235,17 @@ export function discordListener(options: {
           if (closed.signal.aborted) return;
           const body = JSON.stringify(await describe(message, me));
           if (closed.signal.aborted) return;
-          const response = await deliver(
+          const due = deadlineSignal(deliverMs);
+          const delivered = deliver(
             new Request(EVENT_URL, {
               method: "POST",
               headers: { "content-type": "application/json" },
               body,
             }),
           );
+          const response = await withAbort(delivered, due).catch((error: unknown) => {
+            throw due.aborted ? new ProcessingOverdue(deliverMs) : error;
+          });
           if (response.status >= 500) throw new ProcessingFailed(response.status);
           if (!response.ok)
             getLogger().error("discord message refused", { status: response.status });
@@ -235,7 +253,10 @@ export function discordListener(options: {
         {
           attempts: 1 + retryDelaysMs.length,
           delayMs: retryDelaysMs,
-          retryable: (error) => !draining.signal.aborted && !(error instanceof ChannelRefused),
+          retryable: (error) =>
+            !draining.signal.aborted &&
+            !(error instanceof ChannelRefused) &&
+            !(error instanceof ProcessingOverdue),
           delay: (ms) => abortableDelay(ms, draining.signal),
         },
       );

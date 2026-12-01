@@ -392,6 +392,25 @@ describe("the Discord listener", () => {
     expect(deliver).toHaveBeenCalledTimes(1);
   });
 
+  it("gives a message up that is still being processed past its time, and its channel moves on", async () => {
+    const errors = vi.spyOn(getLogger(), "error");
+    const handed: string[] = [];
+    const { send } = await listening(
+      async ({ id }) => {
+        handed.push(id);
+        return handed.length === 1 ? new Promise<Response>(() => undefined) : ok();
+      },
+      { deliverMs: 20, retryDelaysMs: [1] },
+    );
+
+    const stuck = send({ content: "a secret plan" });
+    const next = send();
+
+    await vi.waitFor(() => expect(handed).toEqual([stuck, next]));
+    expect(errors).toHaveBeenCalledOnce();
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("a secret plan");
+  });
+
   it("hands a channel's messages over in the order they arrived, while other channels go ahead", async () => {
     const handed: string[] = [];
     const first = deferred<Response>();
