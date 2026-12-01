@@ -34,9 +34,10 @@ export type MessagingWorkspaceServing = {
   /**
    * True when the deployment's one registration serves every workspace: a connection then holds no
    * credential of its own, only who answers the workspace's rooms, and its messages stay on the
-   * deployment's surface. Connecting one is a Space owner's act, a server admin can take one
-   * over, and its holder can move it to another bot. Otherwise each workspace installs the app
-   * with its own credential and is served on its own surface.
+   * deployment's surface. Connecting one is a Space owner's act, and also a server admin's where
+   * the platform's sign-in shows only membership; a server admin can take one over, and its holder
+   * can move it to another bot. Otherwise each workspace installs the app with its own credential
+   * and is served on its own surface.
    */
   sharedCredential: boolean;
   /**
