@@ -76,7 +76,7 @@ export class MessagingWorkspaces {
       }),
     );
     const started = session && this.find(session.provider);
-    if (!started) throw new MessagingInstallRefusedError("Authorization expired");
+    if (!started) throw MessagingInstallRefusedError.expired();
     await started.installations.complete(actor, state, code);
   }
 

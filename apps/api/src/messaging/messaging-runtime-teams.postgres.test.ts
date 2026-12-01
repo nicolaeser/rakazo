@@ -66,8 +66,6 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
   /** Everyone given an account here, removed with their Spaces at the end. */
   const people: Person[] = [];
   const stops: Array<() => Promise<void>> = [];
-  /** The accounts the deployment names as its server admins. */
-  const admins = new Set<string>();
   let lastActivityId = Date.now();
   const posted: Array<{ conversationId: string; serviceUrl: string; text: string }> = [];
   const jobs = {
@@ -358,7 +356,8 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
       config,
       surface,
       jobs,
-      { named: true, includes: async (userId) => admins.has(userId) },
+      // Everyone here is a server admin: only one connects an organization.
+      { named: true, includes: async () => true },
     );
     messaging = composed.messaging!;
     workspaces = composed.installations!;
@@ -789,7 +788,6 @@ describe.skipIf(!enabled)("Teams through its platform (PostgreSQL)", () => {
     const earlier = await connect(member, organization);
     const before = await post(channelPost(organization, channel));
 
-    admins.add(operator.userId);
     const taken = await connect(operator, organization);
     const after = await post(channelPost(organization, channel));
     await answer(before, "Too late.");

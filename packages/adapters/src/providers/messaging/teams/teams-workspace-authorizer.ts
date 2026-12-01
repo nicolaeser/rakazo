@@ -20,7 +20,7 @@ type TokenResponse = { id_token?: unknown; access_token?: unknown; error?: unkno
  */
 export class TeamsWorkspaceAuthorizer implements MessagingWorkspaceAuthorizer {
   readonly provider = "teams";
-  readonly homeWorkspaceOnly: boolean;
+  readonly signInProvesMembershipOnly = true;
   private readonly multiTenant: boolean;
   private readonly homeTenant: string;
 
@@ -36,7 +36,6 @@ export class TeamsWorkspaceAuthorizer implements MessagingWorkspaceAuthorizer {
     private readonly fetcher: typeof fetch = fetch,
   ) {
     this.multiTenant = config.appType?.toLowerCase() === "multitenant";
-    this.homeWorkspaceOnly = !this.multiTenant;
     this.homeTenant = config.tenantId.toLowerCase();
     if (!this.multiTenant && !TENANT_ID.test(this.homeTenant))
       throw new Error("Teams workspace connections need the tenant ID as a GUID");
@@ -83,7 +82,7 @@ export class TeamsWorkspaceAuthorizer implements MessagingWorkspaceAuthorizer {
     }
     // A code that expired or was already used; signing in again gets a fresh one.
     if (response.status === 400 && result?.error === "invalid_grant")
-      throw new MessagingInstallRefusedError(FAILED);
+      throw MessagingInstallRefusedError.expired();
     if (!response.ok || typeof result?.id_token !== "string") throw new Error(FAILED);
     const claims = this.verifiedClaims(result.id_token);
     const name =

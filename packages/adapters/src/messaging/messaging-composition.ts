@@ -106,9 +106,9 @@ export function installedMessaging(
   const teamsPlatform =
     teams && fallback?.platforms().find((platform) => platform.provider === teams.provider);
   if (teams && teamsPlatform) {
-    if (teams.homeWorkspaceOnly && serverAdmins && !serverAdmins.named)
+    if (teams.signInProvesMembershipOnly && serverAdmins && !serverAdmins.named)
       getLogger().warn(
-        "No server admin is named, so nobody can connect the registration's own organization",
+        "No server admin is named, so nobody can connect a workspace of this chat app",
         { provider: teams.provider },
       );
     const served = {
@@ -118,7 +118,6 @@ export function installedMessaging(
     providers.push({
       installations: new MessagingInstallations(prisma, secrets, teams, cleanupJobs, {
         ...served,
-        homeWorkspaceId: teamsPlatform.homeWorkspaceId,
         isServerAdmin: serverAdmins?.includes,
       }),
       ...served,

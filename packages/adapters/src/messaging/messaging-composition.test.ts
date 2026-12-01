@@ -76,18 +76,18 @@ describe("installedMessaging", () => {
     ]);
   });
 
-  it("warns once when only a server admin could connect anything and none is named", () => {
+  it("warns once when only a server admin could connect an organization and none is named", () => {
     const sink = createTestSink();
     const previous = getLogger();
     installLogger(createLogger({ service: "test", sinks: [sink] }));
     const admins = (named: boolean) => ({ named, includes: async () => false });
     try {
-      // Other organizations may sign in, an admin is named, or nobody connects in this process.
-      compose({ apiUrl, ...teams, teamsAppType: "MultiTenant" }, deployment, admins(false));
+      // An admin is named, or nobody connects in this process.
       compose({ apiUrl, ...teams }, deployment, admins(true));
       compose({ apiUrl, ...teams }, deployment);
       expect(sink.events).toEqual([]);
-      compose({ apiUrl, ...teams }, deployment, admins(false));
+      // Other organizations sign in too, and still only a server admin connects one.
+      compose({ apiUrl, ...teams, teamsAppType: "MultiTenant" }, deployment, admins(false));
       expect(sink.events).toMatchObject([{ level: "warn" }]);
     } finally {
       installLogger(previous);

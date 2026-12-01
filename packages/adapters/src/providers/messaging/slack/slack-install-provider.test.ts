@@ -72,24 +72,13 @@ it("refuses an oversized authorization response without reading it", async () =>
   ).rejects.toThrow(/^Slack workspace authorization failed$/);
   expect(cancel).toHaveBeenCalledOnce();
 });
-it.each([{ is_enterprise_install: true }, { refresh_token: "rotating-token" }])(
-  "rejects unsupported installation lifecycles explicitly",
-  async (extra) => {
-    const fetcher = vi.fn<typeof fetch>(async () =>
-      Response.json({ ok: true, access_token: "token", team: { id: "T1" }, ...extra }),
-    );
-    await expect(new SlackInstallProvider(config, fetcher).exchange("code")).rejects.toThrow(
-      "authorization failed",
-    );
-  },
-);
 it.each(["invalid_code", "code_already_used"])(
   "refuses a code Slack answers %s for as one to start over",
   async (error) => {
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({ ok: false, error }));
     const failure = new SlackInstallProvider(config, fetcher).exchange("code");
     await expect(failure).rejects.toBeInstanceOf(MessagingInstallRefusedError);
-    await expect(failure).rejects.toThrow(/^Slack workspace authorization failed$/);
+    await expect(failure).rejects.toThrow(/^This sign-in expired. Start it again.$/);
   },
 );
 it("refuses an org-wide install as one the person chose", async () => {

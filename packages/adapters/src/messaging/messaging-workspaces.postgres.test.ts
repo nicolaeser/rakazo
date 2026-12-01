@@ -37,8 +37,6 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
   let close: () => Promise<void>;
   let workspaces: MessagingWorkspaces;
   let teamsOnly: MessagingInstallations;
-  /** A registration whose sign-in only ever returns its own organization. */
-  let homeOnly: MessagingInstallations;
   const actors: Actor[] = [];
   const bots: string[] = [];
   const secrets = new EncryptedSecretStore("fake-test-encryption-key");
@@ -237,21 +235,8 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
     const served = { sharedCredential: true, directWorkspaces: true };
     teamsOnly = new MessagingInstallations(prisma, secrets, teams, jobs, {
       ...served,
-      homeWorkspaceId: HOME,
       isServerAdmin,
     });
-    homeOnly = new MessagingInstallations(
-      prisma,
-      secrets,
-      new TeamsWorkspaceAuthorizer({
-        appId: APP_ID,
-        appPassword: "fake-app-password",
-        tenantId: HOME,
-        redirectUri: "https://api.example.test/api/v1/messaging/install/teams/callback",
-      }),
-      jobs,
-      { ...served, homeWorkspaceId: HOME, isServerAdmin },
-    );
     workspaces = new MessagingWorkspaces(prisma, [
       {
         installations: new MessagingInstallations(prisma, secrets, slack, jobs),
@@ -264,7 +249,9 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
   beforeEach(() => {
     slackFetch.mockClear();
     microsoftFetch.mockClear();
+    // Only a server admin connects an organization: the first person is one, the second is not.
     admins.clear();
+    admins.add(actors[0]!.userId);
     signedInTo = TENANT;
   });
   afterAll(async () => {
@@ -330,7 +317,7 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
   });
 
   it("refuses a second person connecting the same organization", async () => {
-    await expect(connect(1, "teams")).rejects.toBeInstanceOf(MessagingInstallRefusedError);
+    await expect(connect(1, "teams")).rejects.toMatchObject({ kind: "FORBIDDEN" });
     expect(await row("teams")).toMatchObject({ userId: actors[0]!.userId, botId: bots[0]! });
     expect(await workspaces.list(actors[1]!)).toEqual([]);
   });
@@ -446,22 +433,25 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
     expect(await row("teams")).toBeNull();
   });
 
-  it("offers a registration that serves only its own organization to a server admin alone", async () => {
-    const begin = () => runAsTenant(actors[0]!, () => homeOnly.start(actors[0]!, bots[0]!));
-    expect(await homeOnly.canConnect(actors[0]!)).toBe(false);
+  it("offers an organization's sign-in to an owner of the Space who is a server admin alone", async () => {
+    // Microsoft's sign-in shows only that someone belongs to an organization, in either app type.
+    admins.delete(actors[0]!.userId);
+    const begin = () => runAsTenant(actors[0]!, () => teamsOnly.start(actors[0]!, bots[0]!));
+    expect(await teamsOnly.canConnect(actors[0]!)).toBe(false);
     await expect(begin()).rejects.toMatchObject({ kind: "FORBIDDEN" });
     admins.add(actors[0]!.userId);
-    expect(await homeOnly.canConnect(actors[0]!)).toBe(true);
-    expect(new URL(await begin()).pathname).toBe(`/${HOME}/oauth2/v2.0/authorize`);
+    expect(await teamsOnly.canConnect(actors[0]!)).toBe(true);
+    expect(new URL(await begin()).hostname).toBe("login.microsoftonline.com");
   });
 
-  it("connects the registration's own organization for a server admin only, as composed", async () => {
-    // Built as the server builds it, so the home organization and the lookup reach the rule.
-    signedInTo = HOME;
+  it("finishes an organization's sign-in for a server admin only, as composed", async () => {
+    // Built as the server builds it, so the chat app's own rule and the lookup reach the sign-in.
+    const organization = randomUUID();
+    signedInTo = organization;
     vi.stubGlobal("fetch", microsoftFetch);
-    const home = () =>
+    const connected = () =>
       system.messagingInstallation.findUnique({
-        where: { provider_workspaceId: { provider: "teams", workspaceId: HOME } },
+        where: { provider_workspaceId: { provider: "teams", workspaceId: organization } },
       });
     try {
       const { installations: composed } = installedMessaging(
@@ -480,28 +470,34 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
             {
               provider: "teams",
               capabilities: { direct: true, groups: true, receipt: null },
-              homeWorkspaceId: HOME,
             },
           ],
         } as unknown as MessagingSurface,
         fakeCleanupJobs().jobs,
         { named: true, includes: isServerAdmin },
       );
-      const signIn = async () => {
-        const url = await runAsTenant(actors[0]!, () =>
-          composed!.start(actors[0]!, { botId: bots[0]!, provider: "teams" }),
-        );
-        return composed!.complete(actors[0]!, new URL(url).searchParams.get("state")!, "fake-code");
-      };
-      await expect(signIn()).rejects.toBeInstanceOf(MessagingInstallRefusedError);
-      expect(await home()).toBeNull();
+      const begin = async () =>
+        new URL(
+          await runAsTenant(actors[0]!, () =>
+            composed!.start(actors[0]!, { botId: bots[0]!, provider: "teams" }),
+          ),
+        ).searchParams.get("state")!;
+      // A sign-in started before only server admins connected, or by one who no longer is.
+      const started = await begin();
+      admins.delete(actors[0]!.userId);
+      await expect(composed!.complete(actors[0]!, started, "fake-code")).rejects.toMatchObject({
+        kind: "FORBIDDEN",
+        message: "Only a server admin can connect this organization.",
+      });
+      expect(microsoftFetch).not.toHaveBeenCalled();
+      expect(await connected()).toBeNull();
       admins.add(actors[0]!.userId);
-      await signIn();
-      expect(await home()).toMatchObject({ userId: actors[0]!.userId, botId: bots[0]! });
+      await composed!.complete(actors[0]!, await begin(), "fake-code");
+      expect(await connected()).toMatchObject({ userId: actors[0]!.userId, botId: bots[0]! });
     } finally {
       vi.unstubAllGlobals();
       await system.messagingInstallation.deleteMany({
-        where: { provider: "teams", workspaceId: HOME },
+        where: { provider: "teams", workspaceId: organization },
       });
     }
   });
@@ -579,8 +575,9 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
     });
   });
 
-  it("opens the registration's own organization to more people only while its holder is a server admin", async () => {
-    const id = await earlierConnection(actors[0]!, bots[0]!, HOME);
+  it("opens an organization to more people only while its holder is a server admin", async () => {
+    admins.delete(actors[0]!.userId);
+    const id = await earlierConnection(actors[0]!, bots[0]!, randomUUID());
     try {
       await expect(teamsOnly.setDirectMessages(actors[0]!, id, true)).rejects.toMatchObject({
         kind: "FORBIDDEN",
@@ -637,6 +634,18 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
       conversationKey: `${moved.id}:19:fake-room@thread.tacv2`,
     });
     expect(await linkedChats()).toEqual(linked);
+  });
+
+  it("renews an organization its holder moved to another bot when they sign in to it again", async () => {
+    const before = (await row("teams"))!;
+    expect(before.botId).not.toBe(bots[0]!);
+    // A sign-in starts with the holder's first bot, as the apps start it.
+    await connect(0, "teams");
+    expect(await row("teams")).toMatchObject({
+      id: before.id,
+      botId: before.botId,
+      answersDirectMessages: true,
+    });
   });
 
   it("moves an organization to no bot but the holder's own", async () => {
@@ -701,30 +710,36 @@ describePostgres("workspaces of several chat apps (PostgreSQL)", () => {
   });
 
   it("gives an organization to one of two server admins who take it over at once", async () => {
-    const before = (await row("teams"))!;
-    const taker = await anotherBot(0);
-    const other = await anotherBot(1);
-    admins.add(actors[0]!.userId).add(actors[1]!.userId);
-    const begin = async (index: number, botId: string) =>
-      new URL(
-        await runAsTenant(actors[index]!, () =>
-          workspaces.start(actors[index]!, { botId, provider: "teams" }),
+    await asPlainMember(async (member, botId) => {
+      // Held by neither of them: their own sign-in would renew it rather than take it over.
+      await system.messagingInstallation.deleteMany({
+        where: { provider: "teams", workspaceId: TENANT },
+      });
+      const before = await earlierConnection(member, botId, TENANT);
+      const taker = await anotherBot(0);
+      const other = await anotherBot(1);
+      admins.add(actors[1]!.userId);
+      const begin = async (index: number, chosen: string) =>
+        new URL(
+          await runAsTenant(actors[index]!, () =>
+            workspaces.start(actors[index]!, { botId: chosen, provider: "teams" }),
+          ),
+        ).searchParams.get("state")!;
+      const states = [await begin(0, taker.id), await begin(1, other.id)];
+
+      const results = await afterAllRead(
+        states.map(
+          (started, index) => () => workspaces.complete(actors[index]!, started, "fake-code"),
         ),
-      ).searchParams.get("state")!;
-    const states = [await begin(0, taker.id), await begin(1, other.id)];
+      );
 
-    const results = await afterAllRead(
-      states.map(
-        (started, index) => () => workspaces.complete(actors[index]!, started, "fake-code"),
-      ),
-    );
-
-    const refused = results.filter((result) => result.status === "rejected");
-    expect(refused.map((result) => result.reason)).toEqual([
-      expect.any(MessagingInstallRefusedError),
-    ]);
-    const after = (await row("teams"))!;
-    expect(after.id).not.toBe(before.id);
-    expect([taker.id, other.id]).toContain(after.botId);
+      const refused = results.filter((result) => result.status === "rejected");
+      expect(refused.map((result) => result.reason)).toEqual([
+        expect.any(MessagingInstallRefusedError),
+      ]);
+      const after = (await row("teams"))!;
+      expect(after.id).not.toBe(before);
+      expect([taker.id, other.id]).toContain(after.botId);
+    });
   });
 });

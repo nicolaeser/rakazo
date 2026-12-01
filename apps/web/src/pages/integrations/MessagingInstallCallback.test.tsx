@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ORPCError } from "@orpc/client";
 import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -48,10 +49,19 @@ it("finishes the install as the signed-in user and opens messaging settings", as
   expect(container.textContent).toBe("App");
 });
 
-it("shows a failure when the install cannot be finished", async () => {
-  complete.mockRejectedValue(new Error("rejected"));
+it("says only that it could not connect when the server fails", async () => {
+  complete.mockRejectedValue(
+    new ORPCError("INTERNAL_SERVER_ERROR", { status: 500, message: "Internal server error" }),
+  );
   const container = await render("/messaging/slack/callback?state=fake-state&code=fake-code");
-  expect(container.textContent).toContain("Could not connect");
+  expect(container.textContent).toBe("Could not connectReturn to Rakazo");
+});
+
+it("says why the server refused the connection", async () => {
+  const reason = "Only a server admin can connect this organization.";
+  complete.mockRejectedValue(new ORPCError("FORBIDDEN", { status: 403, message: reason }));
+  const container = await render("/messaging/teams/callback?state=fake-state&code=fake-code");
+  expect(container.textContent).toBe(`${reason}Return to Rakazo`);
 });
 
 it("does not call the API when the chat app returns without a code", async () => {

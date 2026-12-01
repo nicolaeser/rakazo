@@ -1073,11 +1073,12 @@ describe("adapter refusals answered by type", () => {
         { state: "s".repeat(43), code: "code" },
       );
 
-    it("answers a refused install as a bad request", async () => {
-      const response = await complete(new MessagingInstallRefusedError("Authorization expired"));
-      expect(response.status).toBe(400);
+    it("answers a refused install with its own status and the reason it gives", async () => {
+      const reason = "Only a server admin can connect this organization.";
+      const response = await complete(new MessagingInstallRefusedError("FORBIDDEN", reason));
+      expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({
-        json: { code: "BAD_REQUEST", message: "Bad Request" },
+        json: { code: "FORBIDDEN", message: reason },
       });
     });
 

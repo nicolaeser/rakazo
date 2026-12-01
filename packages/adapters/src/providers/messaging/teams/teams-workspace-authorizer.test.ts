@@ -60,12 +60,6 @@ it.each([
   });
 });
 
-it("declares that sign-in only returns its own organization unless other organizations are admitted", () => {
-  const only = (appType?: string) =>
-    new TeamsWorkspaceAuthorizer({ ...config, appType }).homeWorkspaceOnly;
-  expect([only(), only("MultiTenant")]).toEqual([true, false]);
-});
-
 it("refuses to start in single-tenant mode without a tenant GUID", () => {
   expect(
     () => new TeamsWorkspaceAuthorizer({ ...config, appType: undefined, tenantId: "contoso" }),
@@ -112,7 +106,7 @@ it("refuses a code Microsoft no longer accepts as one to start over", async () =
   );
   const failure = new TeamsWorkspaceAuthorizer(config, fetcher).exchange("fake-code");
   await expect(failure).rejects.toBeInstanceOf(MessagingInstallRefusedError);
-  await expect(failure).rejects.toThrow(/^Microsoft Teams sign-in failed$/);
+  await expect(failure).rejects.toThrow(/^This sign-in expired. Start it again.$/);
 });
 
 it.each([
