@@ -488,6 +488,28 @@ it("offers no other bot for an organization held in another Space", async () => 
   expect(() => rowButton("Microsoft Teams", "Change bot", "Contoso")).toThrow();
 });
 
+it("offers a teammate's bot in none of its bot menus", async () => {
+  messaging.status.mockResolvedValue({
+    ...statusWith([identity]),
+    providers: ["teams", "telegram", "whatsapp"],
+  });
+  messaging.installations.list.mockResolvedValue({
+    available: false,
+    providers: [teamsApp],
+    installations: [{ ...contoso, botChangeable: true }],
+  } as never);
+  api.bots.list.mockResolvedValue([
+    { id: "bot-1", name: "Chief", mine: true },
+    { id: "bot-2", name: "Lead", mine: true },
+    { id: "bot-3", name: "Dana's Helper", mine: false },
+  ] as never);
+  await renderOverlay();
+  expect(rowButton("Microsoft Teams", "Lead", "Contoso")).toBeDefined();
+  expect(rowButton("Telegram", "Lead")).toBeDefined();
+  expect(rowButton("WhatsApp", "Lead")).toBeDefined();
+  expect(container.textContent).not.toContain("Dana's Helper");
+});
+
 it("turns on an organization's bot answering unlinked DMs from its menu", async () => {
   messaging.status.mockResolvedValue({ ...statusWith([]), providers: ["teams"] });
   messaging.installations.list.mockResolvedValue({

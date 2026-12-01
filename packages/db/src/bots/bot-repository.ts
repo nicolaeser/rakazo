@@ -78,6 +78,7 @@ function mapBot(
   bot: {
     id: string;
     spaceId: string;
+    userId: string;
     name: string;
     description: string;
     instructions: string;
@@ -108,6 +109,7 @@ function mapBot(
     webhookSecretId?: string | null;
     spawnKey?: string | null;
   },
+  viewerId: string,
   preview = "",
   status = "idle",
   runErrorId: string | null = null,
@@ -120,6 +122,7 @@ function mapBot(
   return {
     id: bot.id,
     spaceId: bot.spaceId,
+    mine: bot.userId === viewerId,
     name: bot.name,
     title: "",
     description: bot.description,
@@ -287,6 +290,7 @@ export function createRepos(
       const activeRun = primaryActiveRun(bot.runs);
       const mapped = mapBot(
         bot,
+        actor.userId,
         (threadId && previews.get(threadId)) || "",
         activeRun?.status ?? "idle",
         rosterRunErrorId(bot.thread?.runs[0], activeRun),
@@ -666,7 +670,7 @@ export function createRepos(
           }
         }
       }
-      return { ...mapBot(bot), ...botHistory(bot) };
+      return { ...mapBot(bot, actor.userId), ...botHistory(bot) };
     },
 
     async reorderBots(actor: Actor, botIds: string[]): Promise<void> {
@@ -719,7 +723,7 @@ export function createRepos(
           });
         }),
       );
-      return { ...mapBot(updated), ...botHistory(updated) };
+      return { ...mapBot(updated, actor.userId), ...botHistory(updated) };
     },
   };
 }

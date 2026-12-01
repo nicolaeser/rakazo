@@ -15,6 +15,7 @@ import {
   chatAppWorkspaceKind,
   connectableChatApps,
   createMessagingLinkGuard,
+  messagingBotChoices,
   messagingChatApps,
   messagingProviderName,
   messagingRequests,
@@ -212,6 +213,7 @@ export default function MessagingSettings() {
   });
   // A bot answers one chat app at a time.
   const linkedBots = new Set(identities.map((identity) => identity.botId));
+  const choices = messagingBotChoices(bots);
   const identitiesOf = (provider: string) =>
     identities.filter((identity) => identity.provider === provider);
 
@@ -269,14 +271,14 @@ export default function MessagingSettings() {
       : t`Add workspace`;
   };
   /**
-   * Issues a code for `provider`. With a choice of bots it asks which first, showing the
-   * ones already linked elsewhere as unavailable.
+   * Issues a code for `provider` to one of the person's own bots. With a choice it asks which
+   * first, showing the ones already linked elsewhere as unavailable.
    */
   const linkAction = (row: string, provider: string, label: string, accessibilityLabel = label) => {
-    const first = bots[0];
-    const only = bots.length === 1 && first && !linkedBots.has(first.id) ? first : undefined;
+    const first = choices[0];
+    const only = choices.length === 1 && first && !linkedBots.has(first.id) ? first : undefined;
     const disabled = busy || issuingLink;
-    if (only || bots.length === 0) {
+    if (only || choices.length === 0) {
       return (
         <NativeActionButton
           label={label}
@@ -293,7 +295,7 @@ export default function MessagingSettings() {
     return (
       <MenuPickerMenu
         label={t`Bot`}
-        choices={bots.map((bot) => ({
+        choices={choices.map((bot) => ({
           key: bot.id,
           label: bot.name,
           disabled: linkedBots.has(bot.id),
@@ -368,12 +370,12 @@ export default function MessagingSettings() {
       detail={`${identity.address}, ${identity.botName}`}
       trailing={rowMenu(
         identity.provider,
-        movable && bots.length > 1
+        movable && choices.length > 1
           ? [
               {
                 id: "change",
                 title: t`Change bot`,
-                subactions: bots.map((bot) => ({
+                subactions: choices.map((bot) => ({
                   id: `bot:${bot.id}`,
                   title: bot.name,
                   attributes: { disabled: linkedBots.has(bot.id) },
@@ -437,7 +439,7 @@ export default function MessagingSettings() {
                   {
                     id: "change",
                     title: t`Change bot`,
-                    subactions: bots.map((bot) => ({
+                    subactions: choices.map((bot) => ({
                       id: `bot:${bot.id}`,
                       title: bot.name,
                       attributes: { disabled: bot.id === botId },
