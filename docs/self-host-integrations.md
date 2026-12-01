@@ -335,7 +335,8 @@ The menu on the organization's row holds the rest, for its holder:
   organization who linked no bot of their own. It is off until the holder turns it on. Someone who
   links their own bot is answered by it from then on. Those chats belong to the organization's
   bot, so everyone in its space can read them, and their runs use the bot owner's account. Each
-  message starts a run, and nothing limits how many one person sends.
+  person has one run at a time: what they send while it works waits, and the next run answers it
+  all together.
 - **Disconnect** ends the connection. The organization's channels and group chats are then no
   longer answered, not even by a reply that was still being written; personal chats that members
   linked keep working.

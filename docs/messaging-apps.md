@@ -76,6 +76,8 @@ The menu on the organization's row has the rest:
   organization who have not linked a bot of their own. It is off until you turn it on. Someone who
   links their own bot is answered by it from then on. Those chats belong to the organization's
   bot: everyone in its Space can read them, and the work runs on the account of the bot's owner.
+  While the bot works on someone's message, what they send next waits, and one more reply answers
+  it all.
 - **Disconnect** gives the organization up. That stops replies in its channels and group chats;
   personal chats that people linked keep working.
 
