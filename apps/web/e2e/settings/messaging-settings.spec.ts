@@ -3,8 +3,9 @@ import { deferred } from "@rakazo/core/test-async";
 import { captureScreenshot, completeOnboarding, signup } from "../helpers/helpers";
 
 test.afterEach(async ({ page }) => {
-  // Polling can leave a route.fetch response in use when the assertions finish.
-  await page.unrouteAll({ behavior: "wait" });
+  // Not "wait": a refresh still in flight when the assertions finish can be aborted by the page,
+  // and its handler's fulfill() then fails on a route that is already handled.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 /**
