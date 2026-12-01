@@ -274,6 +274,33 @@ describe("sending to Discord", () => {
     expect(requests).toEqual([{ method: "POST", path: `/channels/${CHANNEL}/typing` }]);
   });
 
+  it("asks Discord to show typing in a channel once while it still shows it", async () => {
+    await surface.acknowledge(ROOM, "100000000000000097", context);
+    await surface.acknowledge(ROOM, "100000000000000098", context);
+    await surface.acknowledge(`discord:${GUILD}:${THREAD}`, "100000000000000096", context);
+
+    expect(requests.map(({ path }) => path)).toEqual([
+      `/channels/${CHANNEL}/typing`,
+      `/channels/${THREAD}/typing`,
+    ]);
+  });
+
+  it("asks Discord to show typing in that channel again once it would have stopped", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await surface.acknowledge(ROOM, "100000000000000097", context);
+      vi.setSystemTime(Date.now() + 8_000);
+      await surface.acknowledge(ROOM, "100000000000000098", context);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(requests.map(({ path }) => path)).toEqual([
+      `/channels/${CHANNEL}/typing`,
+      `/channels/${CHANNEL}/typing`,
+    ]);
+  });
+
   it.each([
     [
       "gives up on a message Discord refuses for good",

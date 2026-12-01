@@ -61,7 +61,7 @@ export function mountDiscord(
     const { createDiscordAdapter } = await import("@chat-adapter/discord");
     const loaded = createDiscordAdapter(discordAdapterConfig(bot));
     boundInboundMarkdown(loaded);
-    sendThroughApi(loaded, request);
+    sendThroughApi(loaded, request, typingOnce());
     renderReplies(loaded);
     receiveFromListener(loaded);
     return loaded;
@@ -164,6 +164,32 @@ const REFUSED_CODES = new Set([
 type FileUpload = { data: Buffer | Blob | ArrayBuffer; filename: string; mimeType?: string };
 
 const MESSAGES_PATH = /^\/channels\/\d+\/messages$/;
+const TYPING_PATH = /^\/channels\/\d+\/typing$/;
+
+/** Discord shows a typing indicator for ten seconds, or until the bot posts. */
+const TYPING_SHOWN_MS = 8_000;
+/** Channels remembered at once as showing it. Past it, the longest shown is forgotten first. */
+const MAX_TYPING_CHANNELS = 10_000;
+
+/**
+ * Whether to ask Discord to show typing at `path` now: not while that channel still shows it. One
+ * token serves every server, so a burst of mentions in a channel would otherwise each be a request
+ * against the bot's limits, which Discord enforces for every server at once.
+ */
+function typingOnce(): (path: string) => boolean {
+  const shownUntil = new Map<string, number>();
+  return (path) => {
+    const now = Date.now();
+    for (const [shown, until] of shownUntil) {
+      if (until > now) break;
+      shownUntil.delete(shown);
+    }
+    if (shownUntil.has(path)) return false;
+    shownUntil.set(path, now + TYPING_SHOWN_MS);
+    if (shownUntil.size > MAX_TYPING_CHANNELS) shownUntil.delete(shownUntil.keys().next().value!);
+    return true;
+  };
+}
 
 /** The key of the send in progress, for the one message it posts. */
 const sendOnce = new AsyncLocalStorage<string>();
@@ -192,13 +218,20 @@ function outgoing(payload: unknown): unknown {
  * limit, drop the wait a rate limit asks for, and upload a file without reading why one failed.
  * An error is then a `DiscordApiError`, not the adapter's own, which nothing mounted here reads.
  */
-function sendThroughApi(adapter: DiscordAdapter, request: DiscordRequest): void {
+function sendThroughApi(
+  adapter: DiscordAdapter,
+  request: DiscordRequest,
+  showTyping: (path: string) => boolean,
+): void {
   Object.assign(adapter, {
-    discordFetch: (path: string, method: string, body?: unknown) =>
-      request(path, {
+    discordFetch: async (path: string, method: string, body?: unknown) => {
+      if (method === "POST" && TYPING_PATH.test(path) && !showTyping(path))
+        return new Response(null, { status: 204 });
+      return request(path, {
         method,
         body: method === "POST" && MESSAGES_PATH.test(path) ? outgoing(body) : body,
-      }),
+      });
+    },
     postMessageWithFiles: async (
       channelId: string,
       threadId: string,
